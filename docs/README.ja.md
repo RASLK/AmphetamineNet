@@ -14,15 +14,10 @@
 # AmphetamineNet
 
 [![CI](https://github.com/RASLK/AmphetamineNet/actions/workflows/ci.yml/badge.svg)](https://github.com/RASLK/AmphetamineNet/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
-[![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey.svg)](#requirements)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](../LICENSE)
+[![Platforms: macOS, Windows, Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey.svg)](#動作環境)
 
-Mac をスリープさせないための軽量な **macOS** メニューバーユーティリティ ——
-[Amphetamine](https://apps.apple.com/app/amphetamine/id937984704) のオープンソース版代替アプリで、
-**Avalonia + .NET 10** で構築されています。
-
-メニューバーに常駐し（Dock アイコンなし）、決まった時間または無期限でセッションを開始でき、
-オプションで蓋を閉じた状態やディスプレイがスリープした状態でも Mac を起こしたままにできます。
+AmphetamineNet は、指定した時間または無期限にコンピューターのスリープを抑止する **macOS、Windows、Linux** 向けのアプリです。[Amphetamine](https://apps.apple.com/app/amphetamine/id937984704) のオープンソースの代替として **Avalonia + .NET 10** で開発されています。
 
 ## スタック
 
@@ -31,51 +26,44 @@ Mac をスリープさせないための軽量な **macOS** メニューバー�
 | UI | Avalonia 12, FluentTheme |
 | Runtime | .NET 10 (LTS) |
 | MVVM | CommunityToolkit.Mvvm（ソースジェネレーター） |
-| 電源管理 | IOKit `IOPMAssertion*`（システム/ディスプレイのスリープ制御）+ IOKit のクラムシェル状態 + スコープを限定したパスワード不要の `sudoers` ヘルパー経由の `pmset disablesleep` |
-| ネイティブ連携 | `objc_msgSend` の直接呼び出し（メニューバー専用の「Accessory」アクティベーションポリシー） |
-| パッケージング | `hdiutil` でビルドした DMG、GitHub Actions |
+| 電源管理 | macOS は IOKit と任意の Power Protect、Windows は Power Requests、Linux は logind と ScreenSaver D-Bus |
+| ネイティブ連携 | macOS のウィンドウのアクティブ化には `objc_msgSend`、Windows の Power Requests には Win32 |
+| パッケージ | `hdiutil` で作成する macOS 用 DMG、Windows x64 用の自己完結型 ZIP、Linux x64 用の自己完結型 TAR.GZ |
 
 ## 機能
 
-- メニューバー専用アプリ：Dock アイコンなし、アプリケーションメニューなし —— すべてトレイアイコンに集約
-- トレイメニュー：**タイマー**、**修飾機能**、**言語**、その後 **セッション開始/停止**
-- トレイからキープアウェイクセッションを開始／停止；時間を選ぶとすぐにセッション開始
-- 時間：**無期限**、5 / 15 / 30 分、1 / 2 / 5 時間、および記憶されるカスタム時間
-- タイマー付きセッションでは **動作中** の横にリアルタイムのカウントダウン
-- 動的なカプセルアイコン：停止中は黒、タイマーありは緑、無期限は赤；修飾機能で塗りつぶしとサイドバーが変化
-- **蓋を閉じても許可** —— AC 電源でもバッテリー駆動でも、蓋を閉じた状態で Mac を完全に起こしたままにする
-- **ディスプレイをスリープさせない** —— システムスリープの防止に加え、ディスプレイのスリープも防ぐ
-- 主要言語の UI ローカライズ（トレイから選択）
-- 設定は起動をまたいで保持される（`~/Library/Application Support/AmphetamineNet/settings.json`）
-- macOS 26 の `Avalonia.Native` レンダータイマークラッシュ（`CVDisplayLinkCreateWithActiveCGDisplays`、エラー `-6661`）に対する回避策を、小さなインターポーズ dylib として内蔵
+- トレイから開けるパネルには、セッションの状態、適用済みのオプション、残り時間、終了時刻が表示されます。Linux ではトレイがないデスクトップ環境でも、起動時にパネルが開きます。
+- トレイメニューでセッションの開始と停止、タイマーの 15 分延長、警告の確認ができます。開始できる状態では 15 分、30 分、60 分のショートカットが表示されます。すべての時間設定はタイマーメニューにあります。 時間を選ぶとセッションが始まるか、タイマーが再設定されます。
+- 無期限、5 / 15 / 30 分、1 / 2 / 5 / 8 時間を選べます。独自の時間は 1～1,440 分で指定でき、設定が保存されます。
+- 月は待機中、時計はタイマー、∞ は無期限のセッションを表します。Mac では、閉じたノートパソコンの形はふたを閉じたときのスリープ防止を、背景と対照的な塗りつぶしは画面の常時点灯を示します。Windows と Linux ではモニターの枠が常時点灯を表します。一部の設定が適用されなかった場合は感嘆符が付きます。
+- **ディスプレイをオンのまま**を選ぶと、ディスプレイのスリープ抑止を要求します。macOS では **フタを閉じても動作** も選べます。オプションを適用できなかった場合や、スリープ設定の復元を再試行できる場合は状態欄に表示されます。
+- 言語と設定は次回の起動時にも引き継がれます。`AmphetamineNet/settings.json` はユーザーのアプリケーションデータディレクトリに保存されます。 言語はトレイメニューまたはパネルで切り替えられます。
+- インターポーズ dylib により、macOS 26 における `Avalonia.Native` のレンダータイマーのクラッシュ（`CVDisplayLinkCreateWithActiveCGDisplays`、エラー `-6661`）を回避します。
 
 ## 「蓋を閉じる」の仕組み
 
-macOS は通常、クラムシェルモードのオーバーライドが有効でない限り（外部ディスプレイ接続時と同じ
-仕組み）、蓋を閉じると強制的にスリープします。AmphetamineNet は、バッテリー駆動でも AC 電源
-でも蓋を閉じた状態で Mac を起こしたままにするため、2 つの仕組みを組み合わせています。
+**フタを閉じても動作**は既定で無効です。オプションを選んでセッションを開始すると、アプリは現在のスリープ設定を確認します。蓋の保護には IOKit と必要に応じて Power Protect を使用します。通常のセッションは IOKit を使用し、管理者権限の確認は不要です。
 
-1. **IOKit クラムシェルアサーション**（`IOPMrootDomain` の `kPMSetClamshellSleepState`）—— アプリが実行中の間だけ有効。
-2. **`pmset -a disablesleep 1`** —— IOKit の `SleepDisabled` フラグが実際に依存している設定。このコマンドを毎回パスワードなしで実行するには、一度だけ `sudo` 権限の付与が必要です。
-
-「蓋を閉じても許可」を初めて使用する際、AmphetamineNet はネイティブの macOS ダイアログを通じて
-**一度だけ** 管理者権限を要求し、次のコマンドのみを許可する、範囲を厳しく限定した `sudoers.d`
-ルール（`/etc/sudoers.d/amphetamine-net`）をインストールします。
+Power Protect が必要でルールが未設定の場合は、`/etc/sudoers.d/amphetamine-net` のインストール時に macOS が管理者権限を求めることがあります。ルールにより現在のユーザーは次の 2 コマンドだけをパスワードなしで実行できます。
 
 ```
 /usr/bin/pmset -a disablesleep 1
 /usr/bin/pmset -a disablesleep 0
 ```
 
-現在のユーザーに対してパスワードなしで許可します。それ以降、蓋を閉じたセッションの開始・停止は
-それ以上のプロンプトなしで行われます。バックグラウンドのハートビートが 30 秒ごとにクラムシェル
-アサーションを再適用し、OS がそれをリセットした場合に備えます。
+セッション中は蓋を閉じた状態の保護を定期的に確認します。オプションの無効化やセッションの終了時に、アプリが変更したスリープ設定を戻します。復元を確認できない場合は、アプリから再試行できます。蓋を閉じたときの実際の動作は Mac の機種や電源の状態によって異なります。
+
+## Windows と Linux
+
+- **Windows** では `SystemRequired` と `DisplayRequired` の Power Request を個別に使用します。明示的にスリープすると Windows が要求を終了することがあります。バッテリー駆動時の Modern Standby では有効時間が制限されることがあります。
+- **Linux** では systemd-logind のスリープ抑止を使用します。ディスプレイをオンに保つには `DBUS_SESSION_BUS_ADDRESS` と `org.freedesktop.ScreenSaver` が利用できるグラフィカルセッションが必要です。要求に失敗した場合やサービスが消失した場合は、その状態を表示します。
+- 蓋を閉じた状態を許可するオプションは macOS で利用できます。
 
 ## 動作環境
 
-- **macOS 12 (Monterey) 以降** —— このアプリは他のプラットフォームでは動作せず、他の環境で起動すると Avalonia ウィンドウに説明メッセージが表示されます
+- **macOS 12 以降、Windows、Linux** のグラフィカルセッション。Linux のスリープ抑止には systemd-logind が必要です。
 - [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)（ソースからビルドする場合）
-- Xcode Command Line Tools（`clang`）—— 小さな CVDisplayLink インターポーズ dylib をビルドするために一度だけ必要
+- Mac でネイティブライブラリをビルドするには Xcode Command Line Tools（`clang`）が必要です。
 
 ## ビルドと実行
 
@@ -85,18 +73,16 @@ cd AmphetamineNet
 dotnet restore
 ```
 
-### ソースから実行（開発時に推奨）
+### macOS でソースから実行
 
-`run-macos.sh` は、インターポーズ dylib が存在しなければビルドし、アプリをビルドしたうえで、
-macOS 26 のレンダータイマー回避策に必要な環境変数を設定して起動します。
+`run-macos.sh` はアプリをビルドし、macOS 26 のレンダータイマーの問題を回避するための環境変数を設定して起動します。
 
 ```bash
 ./run-macos.sh          # Debug ビルド
 ./run-macos.sh Release  # Release ビルド
 ```
 
-ログは `/tmp/amphetamine-net-run.log`（ランタイムログ）と `/tmp/amphetamine-net.log`
-（アプリ内診断ログ）に書き込まれます。
+macOS のスクリプトはプロセス出力を `/tmp/amphetamine-net-run.log` に保存します。アプリの診断ログ `amphetamine-net.log` は各 OS で `Path.GetTempPath()` が返すディレクトリに書き込まれます。
 
 ### 通常の `dotnet run`
 
@@ -104,27 +90,31 @@ macOS 26 のレンダータイマー回避策に必要な環境変数を設定�
 dotnet run -c Release
 ```
 
-これでも動作しますが、macOS 26 以降ではアプリが一度自分自身を再起動し、その際
-`DYLD_INSERT_LIBRARIES` に CVDisplayLink 修正用 dylib を設定します（macOS で初めてビルドした際に
-MSBuild ターゲット `BuildCvDisplayLinkFix` が自動的にビルドします）。
+Windows と Linux ではソースディレクトリからこのコマンドを実行します。macOS でも実行でき、`BuildCvDisplayLinkFix` ターゲットがビルドした CVDisplayLink 修正用ライブラリを読み込む際に `DYLD_INSERT_LIBRARIES` を設定して再起動する場合があります。
 
-### ローカルでの発行（単一ファイル、自己完結型）
+### ローカルの自己完結型ビルド
+
+プロジェクトの既定バージョンは `1.1.0` です。Mac でビルドすると、`AmphetamineNet.csproj` が指定した macOS の RID に合わせてネイティブライブラリをコンパイルします。
 
 ```bash
-dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 -o publish/osx-arm64   # Apple Silicon
-dotnet publish AmphetamineNet.csproj -c Release -r osx-x64   -o publish/osx-x64     # Intel
+dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 --self-contained true -o publish/osx-arm64
+dotnet publish AmphetamineNet.csproj -c Release -r osx-x64 --self-contained true -o publish/osx-x64
+dotnet publish AmphetamineNet.csproj -c Release -r win-x64 --self-contained true -o publish/win-x64
+dotnet publish AmphetamineNet.csproj -c Release -r linux-x64 --self-contained true -o publish/linux-x64
 ```
+
+対応する OS とアーキテクチャで、出力ディレクトリにある実行ファイルを起動します。Linux ではデスクトップ環境のシステムライブラリと電源管理サービスが引き続き必要です。
 
 ### DMG をローカルでビルド
 
 ```bash
-clang -dynamiclib -o Native/libcvdisplaylink_fix.dylib Native/cvdisplaylink_fix.c \
-  -framework CoreVideo -framework CoreGraphics -install_name @rpath/libcvdisplaylink_fix.dylib
+version=1.1.0
 
-dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 -o publish/osx-arm64 -p:UseAppHost=true
+dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 -o publish/osx-arm64 --self-contained true \
+  -p:Version="$version" -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
 
 packaging/macos/create-app-dmg.sh \
-  publish/osx-arm64/AmphetamineNet 1.0.0 dist/AmphetamineNet-1.0.0-macos-arm64.dmg \
+  publish/osx-arm64/AmphetamineNet "$version" "dist/AmphetamineNet-${version}-macos-arm64.dmg" \
   Assets/tray.png publish/osx-arm64/libcvdisplaylink_fix.dylib
 ```
 
@@ -132,17 +122,26 @@ packaging/macos/create-app-dmg.sh \
 
 | Workflow | 目的 |
 | --- | --- |
-| `ci.yml` | `main` への push/PR のたびにプロジェクトをビルド（macOS ランナー） |
-| `macos-pack.yml` | `osx-arm64` と `osx-x64` を発行し、それぞれ DMG と `.sha256sum` をビルド —— 手動実行、または `release.yml` から実行可能 |
-| `release.yml` | `vX.Y.Z` タグの push で → `macos-pack.yml` を実行 → 両方の DMG を含む GitHub Release を公開 |
+| `ci.yml` | `main` への push、pull request、手動実行、`workflow_call` で、macOS、Windows、Ubuntu の Release ビルドとテストを行います。リリース時は、ファイル名にバージョンを含む Windows x64 用 ZIP と Linux x64 用 TAR.GZ も作成します。 |
+| `macos-pack.yml` | Apple Silicon（`osx-arm64`）用と Intel（`osx-x64`）用の DMG をそれぞれ作成します。手動で実行するか、どちらかのリリース用ワークフローから呼び出します。 |
+| `release.yml` | `vX.Y.Z` タグを 1 つ push すると、そのバージョンの CI とパッケージ作成を実行し、リリースを公開します。タグを使わずにバージョンを指定して手動実行すると、チェックとパッケージ作成を行い、公開は行いません。 |
+| `release-branch.yml` | `release` ブランチに個別に push すると、最新の安定版タグ `vX.Y.Z` のパッチ番号を増やし、次のタグを作成してリリース処理を開始します。 |
+| `release-publish.yml` | すべてのチェックとパッケージ作成が成功した後、4 つのパッケージと Homebrew Cask を含む GitHub Release を公開し、Homebrew Tap を更新します。 |
 
-```bash
-git tag v1.0.0
-git push origin v1.0.0
-```
+バージョンごとにリリース方法を 1 つ選びます。手動でバージョンを決める場合は GitHub 上のタグを確認し、対象のタグだけを push してください。パッチ番号を自動で更新する場合は `release` ブランチへの push を別途行います。
+
+各パッケージには `.sha256sum` ファイルが付きます。たとえば、バージョン `1.1.0` のアーカイブは `AmphetamineNet-1.1.0-win-x64.zip` と `AmphetamineNet-1.1.0-linux-x64.tar.gz` です。それぞれ自己完結型アプリのフォルダーが入っています。展開したフォルダーから、Windows では `AmphetamineNet.exe` を、Linux では `./AmphetamineNet` を起動します。
 
 **macOS に関する注意：** DMG は未署名です（Apple Developer ID なし）。初回起動時は、アプリを
 右クリック → **開く** を選び、Gatekeeper の「不明な開発元」警告を回避してください。
+
+ローカルのテストは次のコマンドで実行できます。
+
+```bash
+dotnet test Tests/AmphetamineNet.Tests.csproj -c Release
+```
+
+テストでは OS の応答を模擬してアプリの動作を確認します。実際のデスクトップ連携、スリープ、蓋の動作、バッテリー駆動は対象環境で確認する必要があります。
 
 ## アーキテクチャ
 
@@ -150,19 +149,23 @@ git push origin v1.0.0
 AmphetamineNet/
   App.axaml(.cs)          # Avalonia のライフサイクル、トレイアイコン + メニュー、ウィンドウのアクティベーションポリシー
   Program.cs               # エントリーポイント、macOS 26 の CVDisplayLink 再起動回避策
-  Models/                  # データモデル
   Services/
     AppSettings.cs          # JSON で永続化されるユーザー設定
+    AwakeSession.cs          # セッション管理、タイマー、復元
+    IKeepAwakeProvider.cs    # プラットフォーム別プロバイダーのインターフェース
     MacKeepAwakeService.cs  # IOPM アサーション、蓋の状態、pmset のオーケストレーション
-    PowerProtect.cs          # pmset 用のパスワード不要 sudoers の一度きりのインストール
+    WindowsKeepAwakeProvider.cs # Windows Power Requests
+    LinuxKeepAwakeProvider.cs   # logind と D-Bus によるスリープ抑止
+    PowerProtect.cs          # macOS の任意の pmset 許可と復元
   Native/
     IoKitNative.cs           # IOKit / CoreFoundation の P/Invoke 宣言
     MacAppActivation.cs      # NSApplication のアクティベーションポリシー Accessory ↔ Regular の切り替え
     cvdisplaylink_fix.c       # macOS 26 のレンダータイマークラッシュに対するインターポーズ dylib のソース
   ViewModels/               # MVVM のビューモデル（CommunityToolkit.Mvvm）
-  Views/                    # Avalonia のウィンドウ
+  Views/                    # パネル、トレイメニュー、時間入力のダイアログ
+  Tests/                    # アプリとプロバイダーの分離テスト
 ```
 
 ## ライセンス
 
-[MIT](./LICENSE) © Ruslan Khairulin
+[MIT](../LICENSE) © Ruslan Khairulin

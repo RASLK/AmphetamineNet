@@ -8,7 +8,14 @@ SRC_BIN="${1:?published binary path}"
 VERSION="${2:?version}"
 OUT_DMG="${3:?output .dmg path}"
 ICON_SRC="${4:-}"
-DYLIB_SRC="${5:-}"
+DYLIB_SRC="${5:-$(dirname "$SRC_BIN")/libcvdisplaylink_fix.dylib}"
+
+# A missing or mismatched interposer can prevent Avalonia from starting.
+ARCHS="$(lipo -archs "$SRC_BIN")"
+[[ -n "$ARCHS" ]] || exit 1
+for arch in $ARCHS; do
+  lipo -verify_arch "$arch" "$DYLIB_SRC"
+done
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 STAGE="$(mktemp -d)"
@@ -27,9 +34,7 @@ chmod +x "${MACOS_DIR}/AmphetamineNet"
 
 # The app self-relaunches with DYLD_INSERT_LIBRARIES pointed at this dylib
 # (see Program.cs) — it is looked up next to the executable.
-if [[ -n "$DYLIB_SRC" && -f "$DYLIB_SRC" ]]; then
-  cp "$DYLIB_SRC" "${MACOS_DIR}/libcvdisplaylink_fix.dylib"
-fi
+cp "$DYLIB_SRC" "${MACOS_DIR}/libcvdisplaylink_fix.dylib"
 
 sed "s/__VERSION__/${VERSION}/g" "${ROOT}/Info.plist" > "${APP_DIR}/Contents/Info.plist"
 

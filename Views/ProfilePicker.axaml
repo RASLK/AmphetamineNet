@@ -1,0 +1,150 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="AmphetamineNet.Views.ProfilePicker" x:ClassModifier="internal">
+    <UserControl.Styles>
+        <Style Selector="ListBoxItem.profile-row /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="CornerRadius" Value="9" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="{DynamicResource PanelLine}" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector="ListBoxItem.profile-row:pointerover:not(:selected) /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource PanelSecondary}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource PanelMuted}" />
+        </Style>
+        <Style Selector="ListBoxItem.profile-row:selected /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource PanelTint}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource PanelAccent}" />
+        </Style>
+        <Style Selector="Button.panel.profile-run">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource PanelAccent}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource PanelLine}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Window.motion Button.panel.profile-run /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Transitions" Value="{x:Null}" />
+        </Style>
+        <Style Selector="Button.panel.profile-run:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.panel.profile-run:focus-visible /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.panel.profile-run:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource PanelAccent}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource PanelAccent}" />
+            <Setter Property="Opacity" Value="1" />
+        </Style>
+        <Style Selector="Button.panel.profile-run:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Foreground" Value="{DynamicResource PanelHover}" />
+        </Style>
+        <Style Selector="Window.motion Border.profile-pane[IsVisible=True]">
+            <Style.Animations>
+                <Animation Duration="0:0:0.16" Easing="CubicEaseOut">
+                    <KeyFrame Cue="0%"><Setter Property="Opacity" Value="0.74" /></KeyFrame>
+                    <KeyFrame Cue="100%"><Setter Property="Opacity" Value="1" /></KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
+        <Style Selector="PathIcon.profile-icon">
+            <Setter Property="Width" Value="15" />
+            <Setter Property="Height" Value="15" />
+            <Setter Property="IsHitTestVisible" Value="False" />
+            <Setter Property="Foreground" Value="{DynamicResource PanelMuted}" />
+        </Style>
+        <Style Selector="PathIcon.profile-icon.screen-awake">
+            <Setter Property="Foreground" Value="{DynamicResource PanelAccent}" />
+        </Style>
+        <Style Selector="TextBlock.profile-hint">
+            <Setter Property="Foreground" Value="{DynamicResource PanelMuted}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+    </UserControl.Styles>
+
+    <Grid>
+        <Border x:Name="BrowsePane" Classes="profile-pane">
+            <StackPanel Spacing="8">
+                <ListBox x:Name="ProfileList" Background="Transparent" BorderThickness="0" Padding="0"
+                         ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+                <TextBlock x:Name="EmptyMessage" Classes="profile-hint" Margin="8,8,8,4" IsVisible="False" />
+                <Border x:Name="Preview" Background="{DynamicResource PanelSecondary}" CornerRadius="10" Padding="10,8">
+                    <StackPanel Spacing="4">
+                        <Grid ColumnDefinitions="16,*" ColumnSpacing="8">
+                            <PathIcon Classes="profile-icon" Data="M2,2 H18 V13 H2 Z M4,4 V11 H16 V4 Z M8,14 H12 V16 H16 V18 H4 V16 H8 Z" />
+                            <TextBlock Grid.Column="1" x:Name="DisplayDetail" Classes="profile-hint" />
+                        </Grid>
+                        <Grid x:Name="LidDetailRow" ColumnDefinitions="16,*" ColumnSpacing="8">
+                            <PathIcon Classes="profile-icon" Data="M3,3 H17 V13 H3 Z M5,5 V11 H15 V5 Z M3,14 H17 L20,17 H0 Z" />
+                            <TextBlock Grid.Column="1" x:Name="LidDetail" Classes="profile-hint" />
+                        </Grid>
+                        <Grid ColumnDefinitions="16,*" ColumnSpacing="8">
+                            <PathIcon Classes="profile-icon" Data="M10,1 L4,11 H9 L8,19 L16,8 H11 Z" />
+                            <TextBlock Grid.Column="1" x:Name="PowerDetail" Classes="profile-hint" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                    <Button x:Name="AddProfile" Classes="panel" MinHeight="38">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <PathIcon Classes="profile-icon" Data="M9,2 H11 V9 H18 V11 H11 V18 H9 V11 H2 V9 H9 Z" />
+                            <TextBlock x:Name="AddText" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Button>
+                    <Button Grid.Column="1" x:Name="EditProfile" Classes="panel quiet" MinHeight="38">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <PathIcon Classes="profile-icon" Data="M4,12 L13,3 L17,7 L8,16 L3,17 Z M6,13 L5,15 L7,14 L14.5,6.5 L13.5,5.5 Z" />
+                            <TextBlock x:Name="EditText" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <Border x:Name="EditorPane" Classes="profile-pane" Background="{DynamicResource PanelSecondary}"
+                CornerRadius="10" Padding="12" IsVisible="False">
+            <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="*,100" ColumnSpacing="8">
+                    <StackPanel Spacing="4">
+                        <Label x:Name="NameLabel" Padding="0" Target="{Binding #ProfileName}" FontWeight="SemiBold" />
+                        <TextBox x:Name="ProfileName" Classes="panel-input" MinHeight="38"
+                                 AutomationProperties.LabeledBy="{Binding #NameLabel}" AutomationProperties.IsRequiredForForm="True" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="4">
+                        <Label x:Name="MinutesLabel" Padding="0" Target="{Binding #ProfileMinutes}" FontWeight="SemiBold" />
+                        <TextBox x:Name="ProfileMinutes" Classes="panel-input" MinHeight="38" FlowDirection="LeftToRight"
+                                 AutomationProperties.LabeledBy="{Binding #MinutesLabel}" AutomationProperties.IsRequiredForForm="True" />
+                    </StackPanel>
+                </Grid>
+                <TextBlock x:Name="MinutesHint" Classes="profile-hint" />
+                <TextBlock x:Name="Validation" Foreground="{DynamicResource PanelError}" TextWrapping="Wrap" FontSize="12"
+                           AutomationProperties.LiveSetting="Assertive" IsVisible="False" />
+                <StackPanel Spacing="0">
+                    <CheckBox x:Name="KeepDisplay" MinHeight="34" />
+                    <CheckBox x:Name="KeepLid" MinHeight="34" />
+                    <CheckBox x:Name="OnlyOnMains" MinHeight="34" />
+                </StackPanel>
+                <Grid ColumnDefinitions="Auto,*,*" ColumnSpacing="6">
+                    <Button x:Name="DeleteProfile" Classes="panel quiet" MinHeight="38" />
+                    <Button Grid.Column="1" x:Name="CancelProfile" Classes="panel" MinHeight="38" />
+                    <Button Grid.Column="2" x:Name="SaveProfile" Classes="panel primary" MinHeight="38" />
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <Border x:Name="DeletePane" Classes="profile-pane" Background="{DynamicResource PanelErrorTint}"
+                CornerRadius="10" Padding="12" IsVisible="False">
+            <StackPanel Spacing="10">
+                <TextBlock x:Name="DeletePrompt" Foreground="{DynamicResource PanelError}"
+                           FontWeight="SemiBold" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="3"
+                           AutomationProperties.LiveSetting="Polite" />
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                    <Button x:Name="CancelDelete" Classes="panel" MinHeight="38" />
+                    <Button Grid.Column="1" x:Name="ConfirmDelete" Classes="panel" MinHeight="38"
+                            Foreground="{DynamicResource PanelError}" />
+                </Grid>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

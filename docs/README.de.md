@@ -14,14 +14,10 @@
 # AmphetamineNet
 
 [![CI](https://github.com/RASLK/AmphetamineNet/actions/workflows/ci.yml/badge.svg)](https://github.com/RASLK/AmphetamineNet/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
-[![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey.svg)](#requirements)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](../LICENSE)
+[![Platforms: macOS, Windows, Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey.svg)](#voraussetzungen)
 
-Ein schlankes **macOS**-Menüleisten-Tool, das deinen Mac wach hält — eine quelloffene Alternative
-zu [Amphetamine](https://apps.apple.com/app/amphetamine/id937984704), gebaut mit **Avalonia + .NET 10**.
-
-Lebt in der Menüleiste (kein Dock-Icon), startet eine Sitzung für eine feste Dauer oder unbegrenzt
-und hält den Mac optional auch bei geschlossenem Klapp-Deckel oder ausgeschaltetem Display wach.
+AmphetamineNet hält den Computer für eine festgelegte Zeit oder unbegrenzt wach und läuft unter **macOS, Windows und Linux**. Es ist eine quelloffene Alternative zu [Amphetamine](https://apps.apple.com/app/amphetamine/id937984704) auf Basis von **Avalonia + .NET 10**.
 
 ## Stack
 
@@ -30,52 +26,44 @@ und hält den Mac optional auch bei geschlossenem Klapp-Deckel oder ausgeschalte
 | UI | Avalonia 12, FluentTheme |
 | Runtime | .NET 10 (LTS) |
 | MVVM | CommunityToolkit.Mvvm (Source-Generatoren) |
-| Energieverwaltung | IOKit `IOPMAssertion*` (System-/Display-Schlaf) + IOKit-Klappzustand + `pmset disablesleep` über einen eng begrenzten, passwortlosen `sudoers`-Helfer |
-| Native Interop | Direkte `objc_msgSend`-Aufrufe (reine Menüleisten-„Accessory“-Aktivierungsrichtlinie) |
-| Packaging | Mit `hdiutil` gebautes DMG, GitHub Actions |
+| Energieverwaltung | IOKit und optionales Power Protect unter macOS, Power Requests unter Windows, logind und ScreenSaver-D-Bus unter Linux |
+| Native Schnittstellen | `objc_msgSend` zur Fensteraktivierung unter macOS, Win32 für die Power Requests |
+| Paketierung | macOS-DMGs mit `hdiutil`, eigenständige ZIP-Archive für Windows x64 und TAR.GZ-Archive für Linux x64 |
 
 ## Funktionen
 
-- Reine Menüleisten-App: kein Dock-Icon, kein Anwendungsmenü — alles läuft über das Tray-Symbol
-- Tray-Menü: **Timer**, **Modifikatoren**, **Sprache**, danach **Sitzung starten/stoppen**
-- Keep-awake-Sitzung über das Tray starten/stoppen; eine Dauerauswahl startet die Sitzung sofort
-- Dauern: **Unbegrenzt**, 5 / 15 / 30 Minuten, 1 / 2 / 5 Stunden, plus eine gespeicherte eigene Zeit
-- Live-Countdown neben **Aktiv** bei zeitlich begrenzten Sitzungen
-- Dynamisches Pillen-Icon: schwarz im Ruhezustand, grün mit Timer, rot unbegrenzt; Modifikatoren ändern Füllung und Seitenbalken
-- **Geschlossenen Deckel erlauben** — hält den Mac bei geschlossenem Deckel voll wach, sowohl am Netzteil als auch im Akkubetrieb
-- **Display wach halten** — verhindert zusätzlich zum System-Schlaf auch das Einschlafen des Displays
-- UI-Lokalisierung für gängige Sprachen (Auswahl im Tray)
-- Einstellungen bleiben über Neustarts hinweg erhalten (`~/Library/Application Support/AmphetamineNet/settings.json`)
-- Eingebaute Umgehung für den `Avalonia.Native`-Render-Timer-Absturz unter macOS 26 (`CVDisplayLinkCreateWithActiveCGDisplays`, Fehler `-6661`) über eine kleine Interpose-Dylib
+- Das über das Tray erreichbare Bedienfenster zeigt den Sitzungsstatus, die aktiven Optionen, die verbleibende Zeit und das Sitzungsende. Unter Linux öffnet es sich beim Start auch auf Desktops ohne Tray.
+- Über das Tray-Menü lassen sich Sitzungen starten, stoppen und bei laufendem Timer um 15 Minuten verlängern. Das Menü zeigt Warnungen und bietet bei verfügbarem Start Schnellzugriffe für 15, 30 und 60 Minuten. Unter **Timer** stehen alle Laufzeiten zur Auswahl. Die Wahl einer Laufzeit startet eine Sitzung oder startet den Timer neu.
+- Zur Auswahl stehen **unbegrenzt**, 5 / 15 / 30 Minuten und 1 / 2 / 5 / 8 Stunden. Eine eigene Laufzeit von 1 bis 1.440 Minuten wird gespeichert.
+- Mond, Uhr und ∞ stehen für Ruhe, Timer und unbegrenzte Laufzeit. Auf dem Mac zeigt ein flaches, trapezförmiges Notebook den Schutz bei geschlossenem Deckel an. Die kontrastreiche Füllung bedeutet, dass der Bildschirm eingeschaltet bleibt. Unter Windows und Linux zeigt ein Monitorrahmen diese Option an. Ein Ausrufezeichen weist auf eine nicht angewendete Option hin.
+- **Display wach halten** fordert an, das Display eingeschaltet zu lassen. **Geschlossenen Deckel erlauben** aktiviert die optionale macOS-Funktion. Der Status meldet fehlende Optionen und eine erforderliche Wiederholung der Wiederherstellung.
+- Sprache und Einstellungen bleiben gespeichert. `AmphetamineNet/settings.json` liegt unter dem Anwendungsdatenverzeichnis des Benutzers. Die Sprache lässt sich im Tray-Menü oder im Bedienfenster ändern.
+- Eine Interpose-Dylib umgeht den `Avalonia.Native`-Render-Timer-Absturz unter macOS 26 (`CVDisplayLinkCreateWithActiveCGDisplays`, Fehler `-6661`).
 
 ## Wie „geschlossener Deckel“ funktioniert
 
-macOS erzwingt normalerweise den Ruhezustand bei geschlossenem Deckel, außer ein Clamshell-Modus-
-Override ist aktiv (derselbe Mechanismus, der bei angeschlossenem externem Display greift).
-AmphetamineNet kombiniert zwei Bausteine, um den Mac bei geschlossenem Deckel wach zu halten —
-sowohl im Akku- als auch im Netzbetrieb:
+**Geschlossenen Deckel erlauben** ist standardmäßig deaktiviert. Wenn beim Start einer Sitzung diese Option ausgewählt ist, prüft die App die bestehenden Ruhezustandseinstellungen. Für den geschlossenen Deckel verwendet sie IOKit und bei Bedarf Power Protect. Eine normale Sitzung verwendet IOKit und erfordert keine Administratorfreigabe.
 
-1. **IOKit-Clamshell-Assertion** (`kPMSetClamshellSleepState` auf `IOPMrootDomain`) — funktioniert, solange die App läuft.
-2. **`pmset -a disablesleep 1`** — die Einstellung, von der IOKits `SleepDisabled`-Flag tatsächlich abhängt. Um diesen Befehl ohne Passwortabfrage bei jedem Mal auszuführen, ist eine einmalige `sudo`-Freigabe nötig.
-
-Beim ersten Einsatz von „Geschlossenen Deckel erlauben“ fragt AmphetamineNet **einmalig** über
-einen nativen macOS-Dialog nach Administratorrechten, um eine eng begrenzte `sudoers.d`-Regel
-(`/etc/sudoers.d/amphetamine-net`) zu installieren, die ausschließlich Folgendes erlaubt:
+Falls Power Protect erforderlich ist und die Regel fehlt, kann macOS die Freigabe zur Installation von `/etc/sudoers.d/amphetamine-net` anfordern. Die Regel erlaubt dem aktuellen Benutzer ausschließlich die beiden folgenden Befehle ohne Passwort.
 
 ```
 /usr/bin/pmset -a disablesleep 1
 /usr/bin/pmset -a disablesleep 0
 ```
 
-für den aktuellen Benutzer, ohne Passwort. Ab diesem Zeitpunkt starten und stoppen Sitzungen mit
-geschlossenem Deckel ohne weitere Abfragen. Ein Hintergrund-Heartbeat legt die Clamshell-Assertion
-alle 30 Sekunden erneut an, falls das System sie zurücksetzt.
+Während der Sitzung prüft die App regelmäßig den Schutz bei geschlossenem Deckel. Beim Deaktivieren der Option oder beim Beenden der Sitzung stellt sie die Ruhezustandseinstellung wieder her, sofern sie diese geändert hat. Lässt sich die Wiederherstellung nicht bestätigen, bietet die App einen erneuten Versuch an. Das tatsächliche Verhalten beim Schließen des Deckels hängt vom Mac und seiner Stromversorgung ab.
+
+## Windows und Linux
+
+- **Windows** verwendet getrennte Power Requests vom Typ `SystemRequired` und `DisplayRequired`. Windows kann die Anforderungen beim manuellen Wechsel in den Ruhezustand beenden. Im Akkubetrieb kann Modern Standby ihre Dauer begrenzen.
+- **Linux** verwendet einen systemd-logind-Inhibitor für den Ruhezustand. Zum Wachhalten des Displays sind eine grafische Sitzung mit `DBUS_SESSION_BUS_ADDRESS` und `org.freedesktop.ScreenSaver` erforderlich. Die App meldet, wenn die Display-Anforderung fehlschlägt oder der Dienst ausfällt.
+- Die Deckeloption steht unter macOS zur Verfügung.
 
 ## Voraussetzungen
 
-- **macOS 12 (Monterey) oder neuer** — diese App läuft auf keiner anderen Plattform, das Avalonia-Fenster zeigt beim Start anderswo einen erklärenden Hinweis
+- Grafische Sitzung unter **macOS 12+**, **Windows** oder **Linux**. Der Linux-Inhibitor benötigt systemd-logind.
 - [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (zum Bauen aus dem Quellcode)
-- Xcode Command Line Tools (`clang`) — einmalig nötig, um die kleine CVDisplayLink-Interpose-Dylib zu bauen
+- Xcode Command Line Tools (`clang`) zum Bauen der nativen Bibliotheken auf einem Mac.
 
 ## Bauen & starten
 
@@ -85,18 +73,16 @@ cd AmphetamineNet
 dotnet restore
 ```
 
-### Aus dem Quellcode starten (empfohlen für die Entwicklung)
+### Unter macOS aus dem Quellcode starten
 
-`run-macos.sh` baut die Interpose-Dylib, falls sie fehlt, baut die App und startet sie mit den
-Umgebungsvariablen, die für die Umgehung des macOS-26-Render-Timer-Problems nötig sind:
+`run-macos.sh` baut die App und startet sie mit den Umgebungsvariablen, die das Problem mit dem Render-Timer unter macOS 26 umgehen.
 
 ```bash
 ./run-macos.sh          # Debug-Build
 ./run-macos.sh Release  # Release-Build
 ```
 
-Logs werden nach `/tmp/amphetamine-net-run.log` (Laufzeit) und `/tmp/amphetamine-net.log`
-(App-interne Diagnose) geschrieben.
+Das macOS-Skript schreibt die Prozessausgabe nach `/tmp/amphetamine-net-run.log`. Die App schreibt ihre Diagnose in `amphetamine-net.log` im Verzeichnis, das `Path.GetTempPath()` auf der jeweiligen Plattform liefert.
 
 ### Einfaches `dotnet run`
 
@@ -104,27 +90,31 @@ Logs werden nach `/tmp/amphetamine-net-run.log` (Laufzeit) und `/tmp/amphetamine
 dotnet run -c Release
 ```
 
-Das funktioniert ebenfalls, aber unter macOS 26+ startet sich die App einmalig selbst neu, mit
-gesetzter `DYLD_INSERT_LIBRARIES`-Variable, die auf die CVDisplayLink-Fix-Dylib zeigt (wird beim
-ersten Bauen unter macOS automatisch vom MSBuild-Target `BuildCvDisplayLinkFix` erzeugt).
+Diesen Befehl kannst du unter Windows oder Linux im Quellcodeverzeichnis ausführen. Er funktioniert auch unter macOS. Dort kann die App mit `DYLD_INSERT_LIBRARIES` neu starten, um den vom Ziel `BuildCvDisplayLinkFix` erstellten CVDisplayLink-Fix zu laden.
 
-### Lokale Veröffentlichung (Single-File, self-contained)
+### Lokale eigenständige Builds
+
+Die Standardversion des Projekts ist `1.1.0`. Auf einem Mac baut `AmphetamineNet.csproj` die nativen Bibliotheken für den gewählten macOS-RID.
 
 ```bash
-dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 -o publish/osx-arm64   # Apple Silicon
-dotnet publish AmphetamineNet.csproj -c Release -r osx-x64   -o publish/osx-x64     # Intel
+dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 --self-contained true -o publish/osx-arm64
+dotnet publish AmphetamineNet.csproj -c Release -r osx-x64 --self-contained true -o publish/osx-x64
+dotnet publish AmphetamineNet.csproj -c Release -r win-x64 --self-contained true -o publish/win-x64
+dotnet publish AmphetamineNet.csproj -c Release -r linux-x64 --self-contained true -o publish/linux-x64
 ```
+
+Starte das Programm aus dem Ausgabeverzeichnis auf dem passenden Betriebssystem und der Zielarchitektur. Unter Linux bleiben die Systembibliotheken der grafischen Umgebung und die für die Energieverwaltung verwendeten Dienste erforderlich.
 
 ### DMG lokal bauen
 
 ```bash
-clang -dynamiclib -o Native/libcvdisplaylink_fix.dylib Native/cvdisplaylink_fix.c \
-  -framework CoreVideo -framework CoreGraphics -install_name @rpath/libcvdisplaylink_fix.dylib
+version=1.1.0
 
-dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 -o publish/osx-arm64 -p:UseAppHost=true
+dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 -o publish/osx-arm64 --self-contained true \
+  -p:Version="$version" -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
 
 packaging/macos/create-app-dmg.sh \
-  publish/osx-arm64/AmphetamineNet 1.0.0 dist/AmphetamineNet-1.0.0-macos-arm64.dmg \
+  publish/osx-arm64/AmphetamineNet "$version" "dist/AmphetamineNet-${version}-macos-arm64.dmg" \
   Assets/tray.png publish/osx-arm64/libcvdisplaylink_fix.dylib
 ```
 
@@ -132,18 +122,27 @@ packaging/macos/create-app-dmg.sh \
 
 | Workflow | Zweck |
 | --- | --- |
-| `ci.yml` | Baut das Projekt bei jedem Push/PR auf `main` (macOS-Runner) |
-| `macos-pack.yml` | Veröffentlicht `osx-arm64` und `osx-x64`, baut je ein DMG + `.sha256sum` — manuell oder aus `release.yml` startbar |
-| `release.yml` | Bei einem `vX.Y.Z`-Tag → führt `macos-pack.yml` aus → veröffentlicht ein GitHub Release mit beiden DMGs |
+| `ci.yml` | Erstellt und testet die Release-Builds unter macOS, Windows und Ubuntu bei Pushes und Pull Requests für `main`, bei manueller Ausführung und bei Aufrufen über `workflow_call`. Für eine Veröffentlichung erstellt CI zusätzlich ein ZIP für Windows x64 und ein TAR.GZ für Linux x64 mit der Version im Namen. |
+| `macos-pack.yml` | Erstellt je ein DMG für Apple Silicon (`osx-arm64`) und Intel (`osx-x64`). Läuft manuell oder als Teil eines der beiden Release-Workflows. |
+| `release.yml` | Der Push eines einzelnen Tags `vX.Y.Z` startet CI und erstellt die Pakete für diese Version. Anschließend wird das Release veröffentlicht. Ein manueller Lauf mit Version ohne Tag führt die Prüfungen aus und erstellt die Pakete ohne Veröffentlichung. |
+| `release-branch.yml` | Ein separater Push auf `release` erhöht die Patchnummer des neuesten stabilen Tags `vX.Y.Z`, legt den nächsten Tag an und startet die Veröffentlichung. |
+| `release-publish.yml` | Veröffentlicht das GitHub-Release mit allen vier Paketen und einem Homebrew-Cask, sobald alle Prüfungen und Paket-Builds erfolgreich waren. Danach aktualisiert der Workflow den Homebrew-Tap. |
 
-```bash
-git tag v1.0.0
-git push origin v1.0.0
-```
+Wähle für jede Version einen einzigen Weg zur Veröffentlichung. Wenn du die Version selbst festlegst, prüfe die Tags auf GitHub und pushe nur den vorgesehenen Tag. Die automatische Erhöhung der Patchnummer erfolgt über einen separaten Push auf `release`.
+
+Zu jedem Paket gehört eine `.sha256sum`-Datei. Für Version `1.1.0` heißen die Archive zum Beispiel `AmphetamineNet-1.1.0-win-x64.zip` und `AmphetamineNet-1.1.0-linux-x64.tar.gz`. Jedes enthält einen Ordner mit der eigenständigen Anwendung. Entpacke das Archiv und starte aus diesem Ordner `AmphetamineNet.exe` unter Windows oder `./AmphetamineNet` unter Linux.
 
 **Hinweis zu macOS:** Die DMGs sind unsigniert (keine Apple Developer ID). Beim ersten Start
 Rechtsklick auf die App → **Öffnen**, um Gatekeepers Warnung vor nicht identifizierten
 Entwicklern zu umgehen.
+
+Dieser Befehl führt die Tests lokal aus.
+
+```bash
+dotnet test Tests/AmphetamineNet.Tests.csproj -c Release
+```
+
+Die Tests prüfen das Verhalten der App mit simulierten Antworten des Betriebssystems. Desktop-Integration, tatsächlicher Ruhezustand, Deckel und Akkubetrieb müssen auf den Zielsystemen geprüft werden.
 
 ## Architektur
 
@@ -151,19 +150,23 @@ Entwicklern zu umgehen.
 AmphetamineNet/
   App.axaml(.cs)          # Avalonia-Lebenszyklus, Tray-Symbol + Menü, Fensteraktivierungsrichtlinie
   Program.cs               # Einstiegspunkt, Neustart-Umgehung für CVDisplayLink unter macOS 26
-  Models/                  # Datenmodelle
   Services/
     AppSettings.cs          # JSON-persistierte Benutzereinstellungen
+    AwakeSession.cs          # Sitzungsablauf, Timer und Wiederherstellung
+    IKeepAwakeProvider.cs    # Schnittstelle für die Plattformanbieter
     MacKeepAwakeService.cs  # IOPM-Assertions, Deckelzustand, pmset-Orchestrierung
-    PowerProtect.cs          # einmalige passwortlose sudoers-Installation für pmset
+    WindowsKeepAwakeProvider.cs # Windows Power Requests
+    LinuxKeepAwakeProvider.cs   # logind und D-Bus für Ruhezustand und Display
+    PowerProtect.cs          # optionale pmset-Freigabe und Wiederherstellung unter macOS
   Native/
     IoKitNative.cs           # P/Invoke-Deklarationen für IOKit / CoreFoundation
     MacAppActivation.cs      # Umschalten der NSApplication-Aktivierungsrichtlinie Accessory ↔ Regular
     cvdisplaylink_fix.c       # Quelle der Interpose-Dylib für den Render-Timer-Absturz unter macOS 26
   ViewModels/               # MVVM-View-Modelle (CommunityToolkit.Mvvm)
-  Views/                    # Avalonia-Fenster
+  Views/                    # Bedienfenster, Tray-Menü und Dialog für eigene Laufzeiten
+  Tests/                    # isolierte Tests für App und Plattformanbieter
 ```
 
 ## Lizenz
 
-[MIT](./LICENSE) © Ruslan Khairulin
+[MIT](../LICENSE) © Ruslan Khairulin

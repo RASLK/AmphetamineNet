@@ -1,8 +1,15 @@
+using System.Globalization;
 using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Animation.Easings;
+using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Layout;
+using Avalonia.Input;
+using Avalonia.Input.TextInput;
+using Avalonia.Interactivity;
+using Avalonia.Markup.Xaml.MarkupExtensions;
+using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Media;
-using AmphetamineNet.Native;
 using AmphetamineNet.Services;
 
 namespace AmphetamineNet.Views;
@@ -12,10 +19,15 @@ namespace AmphetamineNet.Views;
 /// </summary>
 public sealed class CustomDurationWindow : Window
 {
-    /// <summary>
-    /// Minutes input field
-    /// </summary>
+    private const int MaximumMinutes = 24 * 60;
+
     private readonly TextBox _input;
+    private readonly Label _label;
+    private readonly TextBlock _labelText;
+    private readonly TextBlock _validation;
+    private readonly TextBlock _startText;
+    private readonly TextBlock _cancelText;
+    private bool _completed;
 
     /// <summary>
     /// Accepted custom duration in minutes
@@ -29,103 +41,155 @@ public sealed class CustomDurationWindow : Window
     /// <param name="initialMinutes">Initial minutes shown in the input</param>
     public CustomDurationWindow(int? initialMinutes)
     {
-        Title = Localization.T("custom.title");
-        Width = 320;
-        Height = 160;
+        Width = 352;
+        SizeToContent = SizeToContent.Height;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         ShowInTaskbar = false;
+        var resources = new Uri("avares://AmphetamineNet/Views/SessionPanelStyles.axaml");
+        Styles.Add(new StyleInclude(resources) { Source = resources });
+        this.Bind(BackgroundProperty, new DynamicResourceExtension("PanelPaper"));
+        this.Bind(ForegroundProperty, new DynamicResourceExtension("PanelInk"));
 
         _input = new TextBox
         {
-            Text = initialMinutes is > 0 ? initialMinutes.Value.ToString() : "",
+            Text = initialMinutes is > 0 and <= MaximumMinutes ? initialMinutes.Value.ToString(CultureInfo.InvariantCulture) : "",
             PlaceholderText = "45",
-            HorizontalContentAlignment = HorizontalAlignment.Center,
+            FlowDirection = FlowDirection.LeftToRight,
         };
+        _input.Classes.Add("panel-input");
+        TextInputOptions.SetContentType(_input, TextInputContentType.Digits);
+        _labelText = new TextBlock { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.SemiBold };
+        _label = new Label { Target = _input, Content = _labelText, Padding = new Thickness(0) };
+        AutomationProperties.SetLabeledBy(_input, _label);
+        _validation = new TextBlock { IsVisible = false, TextWrapping = TextWrapping.Wrap, FontSize = 13 };
+        _validation.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("PanelError"));
+        AutomationProperties.SetLiveSetting(_validation, AutomationLiveSetting.Assertive);
+        AutomationProperties.SetIsRequiredForForm(_input, true);
+        _input.TextChanged += (_, _) => SetValidation(null);
 
-        var ok = new Button
-        {
-            Content = Localization.T("custom.ok"),
-            MinWidth = 88,
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-        };
-        ok.Click += (_, _) => Accept();
+        _startText = new TextBlock { TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
+        var start = new Button { Content = _startText };
+        start.Classes.Add("panel");
+        start.Classes.Add("primary");
+        start.Click += (_, _) => Accept();
 
-        var cancel = new Button
-        {
-            Content = Localization.T("custom.cancel"),
-            MinWidth = 88,
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-        };
-        cancel.Click += (_, _) =>
-        {
-            ResultMinutes = null;
-            Close();
-        };
+        _cancelText = new TextBlock { TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
+        var cancel = new Button { Content = _cancelText };
+        cancel.Classes.Add("panel");
+        cancel.Click += (_, _) => Complete(null);
+
+        var actions = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 8, Margin = new Thickness(0, 5, 0, 0) };
+        Grid.SetColumn(start, 1);
+        actions.Children.Add(cancel);
+        actions.Children.Add(start);
 
         Content = new StackPanel
         {
-            Margin = new Thickness(20),
-            Spacing = 12,
-            Children =
-            {
-                new TextBlock
-                {
-                    Text = Localization.T("custom.prompt"),
-                    TextWrapping = TextWrapping.Wrap,
-                },
-                _input,
-                new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    HorizontalAlignment = HorizontalAlignment.Right,
-                    Spacing = 8,
-                    Children = { cancel, ok },
-                },
-            },
+            Margin = new Thickness(22),
+            Spacing = 9,
+            Children = { _label, _input, _validation, actions },
         };
 
-        Opened += (_, _) =>
-        {
-            _input.Focus();
-            _input.SelectAll();
-        };
-
-        KeyDown += (_, e) =>
-        {
-            if (e.Key == Avalonia.Input.Key.Enter)
-            {
-                Accept();
-                e.Handled = true;
-            }
-            else if (e.Key == Avalonia.Input.Key.Escape)
-            {
-                ResultMinutes = null;
-                Close();
-                e.Handled = true;
-            }
-        };
+        AddHandler(KeyDownEvent, OnDialogKeyDown, RoutingStrategies.Tunnel);
+        RefreshLanguage();
     }
 
-    /// <summary>
-    /// Accepts the entered minutes and closes the dialog
-    /// </summary>
+    protected override void OnOpened(EventArgs e)
+    {
+        Localization.LanguageChanged += OnLanguageChanged;
+        RefreshLanguage();
+        if (Classes.Contains("motion") && Content is Control form)
+        {
+            form.Opacity = .75;
+            form.Transitions = new Transitions
+            {
+                new DoubleTransition
+                {
+                    Property = OpacityProperty,
+                    Duration = TimeSpan.FromMilliseconds(160),
+                    Easing = new CubicEaseOut(),
+                },
+            };
+            form.Opacity = 1;
+        }
+        _input.Focus();
+        _input.SelectAll();
+        base.OnOpened(e);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _completed = true;
+        Localization.LanguageChanged -= OnLanguageChanged;
+        base.OnClosed(e);
+    }
+
+    private void OnDialogKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && _input.IsFocused)
+        {
+            e.Handled = true;
+            Accept();
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            Complete(null);
+        }
+    }
+
+    private void OnLanguageChanged(object? sender, EventArgs e) => RefreshLanguage();
+
+    private void RefreshLanguage()
+    {
+        FlowDirection = CultureInfo.CurrentUICulture.TextInfo.IsRightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+        Title = Localization.T("custom.title");
+        _labelText.Text = Localization.T("custom.prompt");
+        AutomationProperties.SetName(_label, _labelText.Text);
+        AutomationProperties.SetName(_input, _labelText.Text);
+        _startText.Text = Localization.T("menu.start");
+        _cancelText.Text = Localization.T("custom.cancel");
+        if (_validation.IsVisible)
+        {
+            SetValidation(Localization.T("custom.invalid"));
+        }
+    }
+
     private void Accept()
     {
-        if (!int.TryParse(_input.Text?.Trim(), out var minutes) || minutes <= 0 || minutes > 24 * 60)
+        if (_completed)
+        {
             return;
+        }
 
-        ResultMinutes = minutes;
-        Close();
+        if (!int.TryParse(_input.Text?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var minutes) || minutes is < 1 or > MaximumMinutes)
+        {
+            SetValidation(Localization.T("custom.invalid"));
+            _input.Focus();
+            return;
+        }
+
+        Complete(minutes);
     }
 
-    /// <summary>
-    /// Returns the app to accessory activation on close
-    /// </summary>
-    /// <param name="e">Window closing event data</param>
-    protected override void OnClosing(WindowClosingEventArgs e)
+    private void SetValidation(string? message)
     {
-        MacAppActivation.ReturnToAccessory();
-        base.OnClosing(e);
+        _validation.IsVisible = message is not null;
+        _validation.Text = message;
+        _input.Classes.Set("invalid", message is not null);
+        AutomationProperties.SetHelpText(_input, message);
+    }
+
+    private void Complete(int? minutes)
+    {
+        if (_completed)
+        {
+            return;
+        }
+
+        _completed = true;
+        ResultMinutes = minutes;
+        Close();
     }
 }

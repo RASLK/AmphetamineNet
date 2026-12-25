@@ -1,248 +1,66 @@
-using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.Input;
 using AmphetamineNet.Services;
 using AmphetamineNet.ViewModels;
 
 namespace AmphetamineNet;
 
-/// <summary>
-/// View model that drives the tray menu and tooltip
-/// </summary>
-public sealed partial class TrayViewModel : ObservableObject
+/// <summary>Text shared by the native menu and the compact tray tooltip.</summary>
+public sealed class TrayViewModel(MainViewModel main)
 {
-    /// <summary>
-    /// Application instance
-    /// </summary>
-    private readonly App _app;
+    public MainViewModel Main { get; } = main;
 
-    /// <summary>
-    /// Main session view model
-    /// </summary>
-    private readonly MainViewModel _main;
-
-    /// <summary>
-    /// Creates the tray menu view model
-    /// </summary>
-    /// <param name="app">Application instance</param>
-    /// <param name="main">Main session view model</param>
-    public TrayViewModel(App app, MainViewModel main)
-    {
-        _app = app;
-        _main = main;
-
-        _main.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName is nameof(MainViewModel.IsSessionActive)
-                or nameof(MainViewModel.SelectedDuration)
-                or nameof(MainViewModel.SelectedDurationMinutes)
-                or nameof(MainViewModel.AllowClosedLid)
-                or nameof(MainViewModel.PreventDisplaySleep)
-                or nameof(MainViewModel.StatusText)
-                or nameof(MainViewModel.LidStatusText)
-                or nameof(MainViewModel.RemainingText)
-                or nameof(MainViewModel.Language)
-                or nameof(MainViewModel.CustomDurationMinutes)
-                or nameof(MainViewModel.IsTimedSession))
-            {
-                ScheduleNotify();
-            }
-        };
-
-        Localization.LanguageChanged += (_, _) => ScheduleNotify();
-        NotifyMenuStateCore();
-    }
-
-    /// <summary>
-    /// Underlying session view model
-    /// </summary>
-    /// <value>Main view model</value>
-    public MainViewModel Main => _main;
-
-    /// <summary>
-    /// Status line shown at the top of the tray menu
-    /// </summary>
-    /// <value>Localized session header</value>
     public string SessionHeader
     {
         get
         {
-            if (!_main.IsSessionActive)
-                return $"○ {Localization.T("status.inactive")}";
-
-            if (_main.SelectedDurationMinutes > 0)
+            if (Main.IsTimedSession)
             {
-                var remaining = string.IsNullOrEmpty(_main.RemainingText)
-                    ? Localization.FormatDuration(_main.SelectedDurationMinutes)
-                    : _main.RemainingText;
-                return $"● {Localization.T("status.active")} · {remaining}";
+                return OperatingSystem.IsLinux() ? Main.StatusText : $"{Main.StatusText} · {Main.RemainingText}";
             }
-
-            return $"● {Localization.T("status.active")} · {Localization.T("duration.indefinitely")}";
+            return Main.IsSessionActive && !Main.IsBusy && !Main.IsProcessSession
+                ? $"{Main.StatusText} · {Localization.FormatDuration(0)}"
+                : Main.StatusText;
         }
     }
 
-    /// <summary>
-    /// Label for the start or stop menu item
-    /// </summary>
-    /// <value>Localized toggle label</value>
-    public string ToggleSessionHeader => _main.IsSessionActive
+    public string ToggleSessionHeader => Main.HasSession
         ? Localization.T("menu.stop")
-        : Localization.T("menu.start");
+        : $"{Localization.T("menu.start")} · {Localization.FormatDuration(Main.SelectedDurationMinutes)}";
 
-    /// <summary>
-    /// Tray icon tooltip text
-    /// </summary>
-    /// <value>Localized tooltip</value>
-    public string TrayToolTip => _main.IsSessionActive
-        ? string.Format(
-            Localization.T("tooltip.active"),
-            _main.SelectedDurationMinutes > 0 && !string.IsNullOrEmpty(_main.RemainingText)
-                ? _main.RemainingText
-                : _main.SelectedDuration.Title)
-        : Localization.T("tooltip.inactive");
+    public string TrayToolTip => FormatToolTip(SessionHeader, Detail, Notice);
 
-    /// <summary>
-    /// Closed-lid keep-awake option
-    /// </summary>
-    /// <value>True when closed-lid mode is enabled</value>
-    public bool AllowClosedLid
+    internal string? Detail
     {
-        get => _main.AllowClosedLid;
-        set
+        get
         {
-            if (_main.AllowClosedLid == value)
-                return;
-            _main.AllowClosedLid = value;
-            OnPropertyChanged();
+            if (Main.HasSession)
+            {
+                return Main.IsTimedSession || Main.IsPaused || Main.IsProcessSession ||
+                    Main.ProfileName is not null || Main.OnlyOnMains ? Main.DetailText : Main.ActiveOptionsText;
+            }
+            return Main.CanStart && !Main.CanRetry
+                ? $"{Localization.T("panel.next")} · {Main.NextOptionsText}"
+                : null;
         }
     }
 
-    /// <summary>
-    /// Display-awake option
-    /// </summary>
-    /// <value>True when display sleep is blocked</value>
-    public bool PreventDisplaySleep
+    public string? Notice => Main.ErrorText;
+
+    internal static string FormatToolTip(string header, string? detail, string? notice)
     {
-        get => _main.PreventDisplaySleep;
-        set
+        var text = $"AmphetamineNet · {header}";
+        if (!string.IsNullOrEmpty(detail))
         {
-            if (_main.PreventDisplaySleep == value)
-                return;
-            _main.PreventDisplaySleep = value;
-            OnPropertyChanged();
+            text += $"\n{detail}";
         }
-    }
-
-    /// <summary>
-    /// Selected UI language
-    /// </summary>
-    /// <value>Language code</value>
-    public string Language
-    {
-        get => _main.Language;
-        set
+        if (!string.IsNullOrEmpty(notice))
         {
-            if (_main.Language == value)
-                return;
-            _main.Language = value;
-            OnPropertyChanged();
+            text += $"\n{notice}";
         }
-    }
-
-    /// <summary>
-    /// Remembered custom timer duration
-    /// </summary>
-    /// <value>Custom duration in minutes, if any</value>
-    public int? CustomDurationMinutes => _main.CustomDurationMinutes;
-
-    /// <summary>
-    /// Checks whether a duration is currently selected
-    /// </summary>
-    /// <param name="minutes">Duration in minutes</param>
-    /// <returns>True when the duration is selected</returns>
-    public bool IsDurationSelected(int minutes) => _main.SelectedDurationMinutes == minutes;
-
-    /// <summary>
-    /// Starts or stops the keep-awake session
-    /// </summary>
-    [RelayCommand]
-    private void ToggleSession() => _main.ToggleSessionCommand.Execute(null);
-
-    /// <summary>
-    /// Starts a session with the chosen duration
-    /// </summary>
-    /// <param name="minutesText">Duration in minutes as text</param>
-    [RelayCommand]
-    private void SelectDuration(string? minutesText)
-    {
-        if (!int.TryParse(minutesText, out var minutes))
-            return;
-
-        _main.StartWithDurationCommand.Execute(minutes);
-        ScheduleNotify();
-    }
-
-    /// <summary>
-    /// Toggles the closed-lid modifier
-    /// </summary>
-    [RelayCommand]
-    private void ToggleClosedLid()
-    {
-        AllowClosedLid = !AllowClosedLid;
-        ScheduleNotify();
-    }
-
-    /// <summary>
-    /// Toggles the display-awake modifier
-    /// </summary>
-    [RelayCommand]
-    private void ToggleDisplaySleep()
-    {
-        PreventDisplaySleep = !PreventDisplaySleep;
-        ScheduleNotify();
-    }
-
-    /// <summary>
-    /// Changes the UI language
-    /// </summary>
-    /// <param name="code">Language code</param>
-    [RelayCommand]
-    private void SelectLanguage(string? code)
-    {
-        if (string.IsNullOrWhiteSpace(code))
-            return;
-        Language = Localization.Normalize(code);
-        ScheduleNotify();
-    }
-
-    /// <summary>
-    /// Opens the custom duration prompt
-    /// </summary>
-    [RelayCommand]
-    private void PromptCustomDuration() => _app.PromptCustomDuration();
-
-    /// <summary>
-    /// Exits the application
-    /// </summary>
-    [RelayCommand]
-    private void Exit() => _app.ExitApplication();
-
-    /// <summary>
-    /// Requests a tray menu refresh; the tray-side debounce coalesces bursts
-    /// </summary>
-    private void ScheduleNotify() => NotifyMenuStateCore();
-
-    /// <summary>
-    /// Raises property changes used by the tray menu
-    /// </summary>
-    private void NotifyMenuStateCore()
-    {
-        OnPropertyChanged(nameof(SessionHeader));
-        OnPropertyChanged(nameof(ToggleSessionHeader));
-        OnPropertyChanged(nameof(TrayToolTip));
-        OnPropertyChanged(nameof(AllowClosedLid));
-        OnPropertyChanged(nameof(PreventDisplaySleep));
-        OnPropertyChanged(nameof(Language));
-        OnPropertyChanged(nameof(CustomDurationMinutes));
+        // NOTIFYICONDATA.szTip holds 128 UTF-16 code units including its terminator.
+        if (OperatingSystem.IsWindows() && text.Length > 127)
+        {
+            return text[..(char.IsHighSurrogate(text[125]) ? 125 : 126)] + "…";
+        }
+        return text;
     }
 }

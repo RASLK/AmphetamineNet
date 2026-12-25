@@ -1,165 +1,267 @@
+using System.ComponentModel;
 using System.Diagnostics;
-using System.Text;
+using System.Globalization;
+using System.Runtime.InteropServices;
 
 namespace AmphetamineNet.Services;
 
 /// <summary>
-/// Like Amphetamine's Power Protect: installs a sudoers entry once → pmset then runs without a password.
+/// Authorizes only the two pmset commands needed to change and restore SleepDisabled.
 /// </summary>
-public static class PowerProtect
+internal sealed class PowerProtect
 {
-    public const string SudoersPath = "/etc/sudoers.d/amphetamine-net";
+    private const string SudoersPath = "/etc/sudoers.d/amphetamine-net";
+    private const string Sudo = "/usr/bin/sudo";
+    private const string Pmset = "/usr/bin/pmset";
+    private const int TerminateSignal = 15;
+    private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan AuthorizationTimeout = TimeSpan.FromMinutes(3);
+    private static readonly TimeSpan TerminationTimeout = TimeSpan.FromSeconds(2);
+    private Process? _pendingSleepCommand;
 
-    public static bool IsSudoersInstalled()
+    public bool EnsureInstalled(Action? prepare, Action? finish, CancellationToken cancellationToken)
     {
-        try
-        {
-            return File.Exists(SudoersPath);
-        }
-        catch
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!File.Exists(SudoersPath) && !TryInstall(prepare, finish, cancellationToken))
         {
             return false;
         }
+
+        // Listing an exact command checks policy without running pmset or changing SleepDisabled.
+        return CanRunSleepCommand(false, cancellationToken) && CanRunSleepCommand(true, cancellationToken);
     }
 
-    public static bool TryPmsetDisableSleep(bool disable, out string error)
+    public bool TrySetSleepDisabled(bool disable, CancellationToken cancellationToken, Action? onStarted)
     {
-        error = "";
-        var value = disable ? "1" : "0";
+        cancellationToken.ThrowIfCancellationRequested();
+        EnsureSleepCommandFinished();
+        return RunCommand(Sudo, ["-n", "-k", "--", Pmset, "-a", "disablesleep", disable ? "1" : "0"],
+            CommandTimeout, cancellationToken, writesSleepSetting: true, onStarted: onStarted);
+    }
+
+    public void EnsureSleepCommandFinished()
+    {
+        if (_pendingSleepCommand is not { } process)
+        {
+            return;
+        }
+
+        if (!TryTerminate(process))
+        {
+            throw new InvalidOperationException("A macOS power settings command is still running.");
+        }
+
+        process.Dispose();
+        _pendingSleepCommand = null;
+    }
+
+    private bool CanRunSleepCommand(bool disable, CancellationToken cancellationToken) =>
+        RunCommand(Sudo, ["-n", "-k", "-l", "--", Pmset, "-a", "disablesleep", disable ? "1" : "0"],
+            CommandTimeout, cancellationToken);
+
+    private bool TryInstall(Action? prepare, Action? finish, CancellationToken cancellationToken)
+    {
+        using var authorization = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        authorization.CancelAfter(AuthorizationTimeout);
+        DirectoryInfo? permission = null;
         try
         {
-            var psi = new ProcessStartInfo
+            permission = Directory.CreateTempSubdirectory("amphetamine-net-authorize-");
+            using var registration = authorization.Token.Register(() => RemovePermission(permission));
+            try
             {
-                FileName = "/usr/bin/sudo",
-                ArgumentList = { "-n", "/usr/bin/pmset", "-a", "disablesleep", value },
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-            using var p = Process.Start(psi);
-            if (p is null)
-            {
-                error = "sudo failed to start";
-                return false;
+                authorization.Token.ThrowIfCancellationRequested();
+                prepare?.Invoke();
+                authorization.Token.ThrowIfCancellationRequested();
+                var script = CreateAuthorizationScript(permission.FullName, GetUserId());
+                return RunCommand("/usr/bin/osascript", ["-e", script], AuthorizationTimeout, authorization.Token) &&
+                       File.Exists(SudoersPath);
             }
-
-            error = p.StandardError.ReadToEnd().Trim();
-            p.WaitForExit(8000);
-            return p.ExitCode == 0;
+            finally
+            {
+                finish?.Invoke();
+            }
         }
-        catch (Exception ex)
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            error = ex.Message;
             return false;
         }
-    }
-
-    public static void Install(Action? prepareUi)
-    {
-        prepareUi?.Invoke();
-
-        var user = Environment.UserName;
-        if (string.IsNullOrWhiteSpace(user) || user.Any(c => c is '"' or '\'' or '\\' or ';' or '$' or '`'))
-            throw new InvalidOperationException($"Invalid username: {user}");
-
-        var body =
-            $"# AmphetamineNet Power Protect — passwordless pmset disablesleep\n" +
-            $"Cmnd_Alias AMPHETAMINE_NET_PMSET = /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0\n" +
-            $"{user} ALL=(root) NOPASSWD: AMPHETAMINE_NET_PMSET\n";
-
-        var sudoersTmp = Path.Combine(Path.GetTempPath(), $"amphetamine-net-sudoers-{Guid.NewGuid():N}");
-        var scriptTmp = Path.Combine(Path.GetTempPath(), $"amphetamine-net-install-{Guid.NewGuid():N}.sh");
-        File.WriteAllText(sudoersTmp, body, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        File.WriteAllText(scriptTmp, $$"""
-            #!/bin/bash
-            set -euo pipefail
-            cp "{{sudoersTmp}}" "{{SudoersPath}}"
-            chmod 440 "{{SudoersPath}}"
-            /usr/sbin/visudo -cf "{{SudoersPath}}"
-            """);
-        try
+        catch (IOException)
         {
-            var chmod = new ProcessStartInfo
-            {
-                FileName = "/bin/chmod",
-                ArgumentList = { "+x", scriptTmp },
-                UseShellExecute = false,
-            };
-            Process.Start(chmod)?.WaitForExit(3000);
-
-            var script = $"""
-                tell application "System Events" to activate
-                delay 0.2
-                do shell script "{EscapeForAppleScript(scriptTmp)}" with administrator privileges
-                """;
-
-            var psi = new ProcessStartInfo
-            {
-                FileName = "/usr/bin/osascript",
-                ArgumentList = { "-e", script },
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-            using var p = Process.Start(psi)
-                          ?? throw new InvalidOperationException("osascript failed to start");
-            var stdout = p.StandardOutput.ReadToEnd();
-            var stderr = p.StandardError.ReadToEnd();
-            p.WaitForExit(180_000);
-            if (p.ExitCode != 0)
-                throw new InvalidOperationException($"Power Protect installation failed: {stderr} {stdout}".Trim());
-
-            if (!IsSudoersInstalled())
-                throw new InvalidOperationException("The sudoers file did not appear after installation.");
-
-            if (!TryPmsetDisableSleep(false, out var testErr))
-                throw new InvalidOperationException($"sudoers installed, but sudo -n pmset isn't working: {testErr}");
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
         }
         finally
         {
-            try { File.Delete(sudoersTmp); } catch { /* ignore */ }
-            try { File.Delete(scriptTmp); } catch { /* ignore */ }
+            if (permission is not null)
+            {
+                RemovePermission(permission);
+            }
         }
     }
 
-    public static void Uninstall(Action? prepareUi)
+    private static string CreateAuthorizationScript(string permission, uint userId)
     {
-        prepareUi?.Invoke();
-        var script = $"""
-            tell application "System Events" to activate
-            delay 0.2
-            do shell script "rm -f {SudoersPath}" with administrator privileges
+        var account = userId.ToString(CultureInfo.InvariantCulture);
+        var rule = $"#{account} ALL=(root) NOPASSWD: {Pmset} -a disablesleep 1, {Pmset} -a disablesleep 0";
+        var guard = ShellQuote(permission);
+        // Validate a root-owned temporary file before publishing it. The hard link never overwrites an existing rule.
+        var command = $$"""
+            set -eu
+            test -d {{guard}}
+            tmp=$(/usr/bin/mktemp /etc/sudoers.d/.amphetamine-net.XXXXXXXX)
+            trap '/bin/rm -f "$tmp"' EXIT
+            /usr/bin/printf '%s\n' {{ShellQuote(rule)}} > "$tmp"
+            /bin/chmod 440 "$tmp"
+            /usr/sbin/visudo -cf "$tmp"
+            test ! -e {{SudoersPath}}
+            test -d {{guard}}
+            /bin/ln -h "$tmp" {{SudoersPath}}
             """;
-        var psi = new ProcessStartInfo
+        var escaped = command.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n");
+        return $"do shell script \"{escaped}\" with administrator privileges";
+    }
+
+    private static string ShellQuote(string value) => "'" + value.Replace("'", "'\\''") + "'";
+
+    private static void RemovePermission(DirectoryInfo directory)
+    {
+        try
         {
-            FileName = "/usr/bin/osascript",
-            ArgumentList = { "-e", script },
+            directory.Delete();
+        }
+        catch (IOException)
+        {
+            // An authorization that has already been cancelled may have removed the directory.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // The token still prevents the app from proceeding to pmset.
+        }
+    }
+
+    private bool RunCommand(string executable, string[] arguments, TimeSpan timeout,
+        CancellationToken cancellationToken, bool writesSleepSetting = false, Action? onStarted = null)
+    {
+        var command = new ProcessStartInfo
+        {
+            FileName = executable,
+            RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true,
         };
-        using var p = Process.Start(psi)
-                      ?? throw new InvalidOperationException("osascript failed to start");
-        var stderr = p.StandardError.ReadToEnd();
-        p.WaitForExit(180_000);
-        if (p.ExitCode != 0)
-            throw new InvalidOperationException($"Removing Power Protect failed: {stderr}");
-    }
-
-    private static string EscapeForAppleScript(string s)
-    {
-        var sb = new StringBuilder(s.Length + 8);
-        foreach (var c in s)
+        foreach (var argument in arguments)
         {
-            if (c is '\\' or '"')
-                sb.Append('\\');
-            sb.Append(c);
+            command.ArgumentList.Add(argument);
         }
 
-        return sb.ToString();
+        cancellationToken.ThrowIfCancellationRequested();
+        Process? process;
+        try
+        {
+            process = Process.Start(command);
+        }
+        catch (Win32Exception)
+        {
+            return false;
+        }
+
+        if (process is null)
+        {
+            return false;
+        }
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(timeout);
+        try
+        {
+            onStarted?.Invoke();
+            process.StandardInput.Close();
+            using var standardOutput = process.StandardOutput;
+            using var standardError = process.StandardError;
+            _ = DiscardOutputAsync(standardOutput.BaseStream, deadline.Token);
+            _ = DiscardOutputAsync(standardError.BaseStream, deadline.Token);
+            process.WaitForExitAsync(deadline.Token).GetAwaiter().GetResult();
+            cancellationToken.ThrowIfCancellationRequested();
+            return process.ExitCode == 0;
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or IOException or Win32Exception)
+        {
+            if (!TryTerminate(process))
+            {
+                if (writesSleepSetting)
+                {
+                    _pendingSleepCommand = process;
+                    throw new InvalidOperationException("A macOS power settings command did not stop in time.");
+                }
+
+                TryKill(process);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            return false;
+        }
+        finally
+        {
+            deadline.Cancel();
+            if (!ReferenceEquals(process, _pendingSleepCommand))
+            {
+                process.Dispose();
+            }
+        }
     }
 
+    private static bool TryTerminate(Process process)
+    {
+        try
+        {
+            if (process.HasExited)
+            {
+                return true;
+            }
+
+            // sudo forwards SIGTERM to the foreground command and waits for it to exit.
+            SendSignal(process.Id, TerminateSignal);
+            return process.WaitForExit(TerminationTimeout);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
+        {
+            return false;
+        }
+    }
+
+    private static void TryKill(Process process)
+    {
+        try
+        {
+            process.Kill();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
+        {
+            // A late authorization is also stopped by the removed permission directory.
+        }
+    }
+
+    private static async Task DiscardOutputAsync(Stream stream, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await stream.CopyToAsync(Stream.Null, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or IOException)
+        {
+            // The command result comes from its exit status. Never expose its streams.
+        }
+    }
+
+    [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "getuid")]
+    private static extern uint GetUserId();
+
+    [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "kill")]
+    private static extern int SendSignal(int pid, int signal);
 }

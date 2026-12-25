@@ -28,6 +28,7 @@ jobs:
   macos-pack:
     name: ${{ matrix.asset_stem }}
     runs-on: macos-latest
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -47,24 +48,18 @@ jobs:
       - name: Resolve version
         id: ver
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          V="${{ inputs.version }}"
-          echo "version=${V#v}" >> "$GITHUB_OUTPUT"
-
-      - name: Build CVDisplayLink fix dylib
-        run: |
-          clang -dynamiclib -o Native/libcvdisplaylink_fix.dylib Native/cvdisplaylink_fix.c \
-            -framework CoreVideo -framework CoreGraphics \
-            -install_name @rpath/libcvdisplaylink_fix.dylib
+          V="${INPUT_VERSION#v}"
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || exit 1
+          echo "version=$V" >> "$GITHUB_OUTPUT"
 
       - name: Publish
         run: |
           out="publish/${{ matrix.rid }}"
           mkdir -p "$out" dist
 
-          # ДОБАВЛЕНЫ ФЛАГИ ДЛЯ SINGLE FILE
-          # EnableCompressionInSingleFile уменьшает размер бинарника и, как следствие,
-          # пиковое потребление места на runner'е при сборке DMG.
           dotnet publish "$PROJECT" -c Release -r "${{ matrix.rid }}" -o "$out" \
             -p:Version="${{ steps.ver.outputs.version }}" \
             -p:UseAppHost=true \
@@ -77,26 +72,14 @@ jobs:
 
           chmod +x "$out/AmphetamineNet"
 
-      - name: Free disk space
+      - name: Check native architectures
         run: |
-          set -euo pipefail
-          echo "Disk space before cleanup:"
-          df -h /
-
-          # dotnet build/restore артефакты этого чекаута больше не нужны —
-          # опубликованный бинарник уже лежит в publish/.
-          rm -rf bin obj Native/*.o 2>/dev/null || true
-          rm -rf "$HOME/.nuget/packages" 2>/dev/null || true
-
-          # Симуляторы/дополнительные версии Xcode не нужны для сборки DMG,
-          # но занимают на runner'е десятки гигабайт.
-          sudo rm -rf ~/Library/Developer/CoreSimulator/Caches 2>/dev/null || true
-          sudo rm -rf ~/Library/Developer/Xcode/DerivedData 2>/dev/null || true
-          sudo rm -rf /Library/Developer/CoreSimulator/Profiles/Runtimes 2>/dev/null || true
-          sudo rm -rf /Users/runner/Library/Android 2>/dev/null || true
-
-          echo "Disk space after cleanup:"
-          df -h /
+          arch=arm64
+          if [[ "${{ matrix.rid }}" == osx-x64 ]]; then arch=x86_64; fi
+          out="publish/${{ matrix.rid }}"
+          lipo -verify_arch "$arch" "$out/AmphetamineNet"
+          lipo -verify_arch "$arch" "$out/libcvdisplaylink_fix.dylib"
+          lipo -verify_arch "$arch" "obj/native/Release/${{ matrix.rid }}/libamphetamine_status_item.dylib"
 
       - name: Build DMG
         run: |
@@ -111,6 +94,7 @@ jobs:
           chmod +x packaging/macos/create-app-dmg.sh
           packaging/macos/create-app-dmg.sh "$BIN" "$VERSION" "$DMG" \
             Assets/tray.png "$OUT/libcvdisplaylink_fix.dylib"
+          hdiutil verify "$DMG"
           (cd dist && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256sum")
           ls -lh dist/
           echo "Disk space after DMG build:"

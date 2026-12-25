@@ -1,0 +1,614 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Data;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.VisualTree;
+using AmphetamineNet.Services;
+using AmphetamineNet.ViewModels;
+
+namespace AmphetamineNet.Views;
+
+/// <summary>
+/// Shows the current keep-awake session and its controls.
+/// </summary>
+internal sealed partial class SessionPanel : Window
+{
+    private readonly MainViewModel _main;
+    private const int TransientPreview = TrayFrame.SceneFrames * 2;
+    private readonly Bitmap?[] _previewImages = new Bitmap?[Math.Max(
+        (TrayFrame.Lift + 1) * (TrayFrame.Peak + 1), TransientPreview + 1)];
+    private TrayFrame? _previewBasis;
+    private Func<string?, Bitmap?>? _readNativePreview;
+    private string? _language;
+    private bool _compact;
+    internal TrayAnimator? TrayAnimation { get; set; }
+    internal bool ReuseFlyout { get; init; }
+
+    /// <summary>
+    /// Creates a panel for the application's session model.
+    /// </summary>
+    /// <param name="main">Session model shared with the tray.</param>
+    /// <param name="promptCustomDuration">Opens the custom duration dialog.</param>
+    /// <param name="exit">Quits the application.</param>
+    public SessionPanel(MainViewModel main, Action promptCustomDuration, Action exit)
+    {
+        _main = main;
+        InitializeComponent();
+        DataContext = main;
+        InitializeOptionArt();
+        InitializeAppearance();
+        InitializeModes();
+
+        ConfigurePreset(Start15, 15);
+        ConfigurePreset(Start30, 30);
+        ConfigurePreset(Start60, 60);
+        ConfigurePreset(Start5, 5);
+        ConfigurePreset(Start120, 120);
+        ConfigurePreset(Start300, 300);
+        ConfigurePreset(Start480, 480);
+        ConfigurePreset(StartIndefinite, 0);
+        More.Click += (_, _) => ShowMore(!MoreDurations.IsVisible);
+        Compact.Click += (_, _) => SetCompact(true);
+        Expand.Click += (_, _) => SetCompact(false);
+        StopSession.Command = main.StopSessionCommand;
+        ExtendSession.Command = main.ExtendSessionCommand;
+        RetrySession.Command = main.RetryCommand;
+        KeepApplied.Command = main.KeepAppliedCommand;
+        CancelSession.Command = main.CancelCommand;
+        CustomDuration.Click += (_, _) =>
+        {
+            if (main.CanStart || _restart)
+            {
+                if (IsFlyout)
+                {
+                    SelectMode(StartMode.Custom);
+                }
+                else
+                {
+                    promptCustomDuration();
+                }
+            }
+        };
+        ExitApplication.Click += (_, _) => exit();
+
+        DisplayLabel.Target = DisplaySwitch;
+        LidLabel.Target = LidSwitch;
+        EnableRowTap(DisplayRow, DisplaySwitch);
+        EnableRowTap(LidRow, LidSwitch);
+        EnableRowTap(PowerRow, PowerSwitch);
+        EnableRowTap(MotionRow, MotionSwitch);
+        EnableRowTap(TrayTimerRow, TrayTimerSwitch);
+        // Dragging a ToggleSwitch changes IsChecked without raising Click.
+        // A refresh from the model already agrees with the confirmed state.
+        DisplaySwitch.IsCheckedChanged += (_, _) =>
+        {
+            if (!main.IsBusy && DisplaySwitch.IsChecked != main.DisplayChecked)
+            {
+                main.ToggleOption(display: true);
+            }
+        };
+        LidSwitch.IsCheckedChanged += (_, _) =>
+        {
+            if (!main.IsBusy && LidSwitch.IsChecked != main.LidChecked)
+            {
+                main.ToggleOption(display: false);
+            }
+        };
+        LidRow.IsVisible = main.SupportsClosedLid;
+
+        LanguagePicker.ItemsSource = Localization.Languages;
+        LanguagePicker.DisplayMemberBinding = new Binding(nameof(Localization.LanguageInfo.NativeName));
+        RefreshLanguage();
+        LanguagePicker.SelectionChanged += (_, _) =>
+        {
+            if (LanguagePicker.SelectedItem is Localization.LanguageInfo language && language.Code != main.Language)
+            {
+                main.Language = language.Code;
+            }
+        };
+
+        AddHandler(KeyDownEvent, OnPanelKeyDown, RoutingStrategies.Tunnel);
+    }
+
+    private static void EnableRowTap(Grid row, ToggleSwitch toggle)
+    {
+        row.Tapped += (_, e) =>
+        {
+            // The switch handles its own click and drag. Leave it as the single keyboard target.
+            if (toggle.IsEffectivelyEnabled && e.Source is Visual source &&
+                source != toggle && !toggle.IsVisualAncestorOf(source))
+            {
+                toggle.IsChecked = toggle.IsChecked != true;
+                e.Handled = true;
+            }
+        };
+        toggle.IsCheckedChanged += (_, _) => row.Classes.Set("on", toggle.IsChecked == true);
+    }
+
+    protected override void OnOpened(EventArgs e)
+    {
+        _main.MenuChanged += RefreshState;
+        _main.CountdownChanged += RefreshCountdown;
+        _main.AppearanceChanged += ApplyAppearance;
+        PropertyChanged += OnWindowChanged;
+        if (Application.Current is { } app)
+        {
+            app.ActualThemeVariantChanged += OnSystemThemeChanged;
+        }
+        if (TrayAnimation is not null)
+        {
+            TrayAnimation.FrameChanged += ShowTrayFrame;
+            RefreshPreview();
+        }
+        Localization.LanguageChanged += OnLanguageChanged;
+        if (!IsFlyout)
+        {
+            RefreshLanguage();
+        }
+        base.OnOpened(e);
+        StartTransition(IsFlyout && _screenScale > 0 ? FlyoutRoot : Contents);
+    }
+
+    private void DetachPanel()
+    {
+        _main.MenuChanged -= RefreshState;
+        _main.CountdownChanged -= RefreshCountdown;
+        _main.AppearanceChanged -= ApplyAppearance;
+        PropertyChanged -= OnWindowChanged;
+        if (Application.Current is { } app)
+        {
+            app.ActualThemeVariantChanged -= OnSystemThemeChanged;
+        }
+        if (TrayAnimation is not null)
+        {
+            TrayAnimation.FrameChanged -= ShowTrayFrame;
+        }
+        EndMotion();
+        CancelDismiss();
+        _pendingPlacement?.Dispose();
+        _pendingPlacement = null;
+        ResetMode();
+        Localization.LanguageChanged -= OnLanguageChanged;
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        DetachPanel();
+        ClearPreview();
+        ClearSwatches();
+        base.OnClosed(e);
+    }
+
+    private void ConfigurePreset(Button button, int minutes)
+    {
+        button.CommandParameter = minutes;
+        button.Command = _main.StartWithDurationCommand;
+        if (minutes > 0)
+        {
+            button.Content = new TextBlock { TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
+        }
+    }
+
+    private void OnPanelKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || LanguagePicker.IsDropDownOpen)
+        {
+            return;
+        }
+        if (_main.CanCancel)
+        {
+            e.Handled = true;
+            _main.CancelCommand.Execute(null);
+        }
+        else if (AppearancePage.IsVisible)
+        {
+            ShowAppearance(false);
+            e.Handled = true;
+        }
+        else if (_compact)
+        {
+            e.Handled = true;
+            SetCompact(false);
+        }
+        else if (_mode != StartMode.Duration)
+        {
+            if (ProfileHost.Content is not ProfilePicker picker || !picker.CancelEdit())
+            {
+                SelectMode(StartMode.Duration);
+                DurationMode.Focus();
+            }
+            e.Handled = true;
+        }
+        else if (MoreDurations.IsEffectivelyVisible)
+        {
+            e.Handled = true;
+            ShowMore(false);
+            More.Focus();
+        }
+        else if (_restart)
+        {
+            e.Handled = true;
+            ToggleRestart();
+        }
+        else if (IsFlyout)
+        {
+            e.Handled = true;
+            DismissFlyout();
+        }
+    }
+
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        RefreshLanguage();
+        StartTransition(PanelBody);
+    }
+
+    private void RefreshLanguage()
+    {
+        _language = Localization.CurrentLanguage;
+        FlowDirection = CultureInfo.CurrentUICulture.TextInfo.IsRightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+        foreach (var button in new[] { Start15, Start30, Start60, StartIndefinite, Start5, Start120, Start300, Start480 })
+        {
+            var label = Localization.FormatDuration((int)button.CommandParameter!);
+            if (button.Content is TextBlock text)
+            {
+                text.Text = label;
+            }
+
+            AutomationProperties.SetName(button, label);
+            ToolTip.SetTip(button, label);
+        }
+
+        CustomDurationText.Text = Localization.T("menu.custom_time");
+        KeepAppliedText.Text = Localization.T("panel.accept");
+        TranslateAppearance();
+        TranslateModes();
+        CompactText.Text = Localization.T("panel.compact");
+        AutomationProperties.SetName(Compact, CompactText.Text);
+        AutomationProperties.SetName(Expand, Localization.T("panel.expand"));
+        ToolTip.SetTip(Expand, Localization.T("panel.expand") + " (Esc)");
+        ShowMore(MoreDurations.IsVisible);
+        SystemLabel.Text = Localization.T("panel.system");
+        SystemStatus.Text = Localization.T("panel.available");
+        DisplayText.Text = Localization.T("mod.display");
+        LidText.Text = Localization.T("mod.closed_lid");
+        AutomationProperties.SetLabeledBy(DisplaySwitch, DisplayText);
+        AutomationProperties.SetLabeledBy(LidSwitch, LidText);
+        AutomationProperties.SetName(DisplaySwitch, DisplayText.Text);
+        AutomationProperties.SetName(LidSwitch, LidText.Text);
+        ExtendText.Text = Localization.T("panel.extend");
+        StopText.Text = Localization.T("menu.stop");
+        ExitText.Text = Localization.T("menu.quit");
+        AutomationProperties.SetName(LanguagePicker, Localization.T("menu.language"));
+        ToolTip.SetTip(LanguagePicker, Localization.T("menu.language"));
+        LanguagePicker.SelectedItem = Localization.Languages.First(l => l.Code == Localization.CurrentLanguage);
+
+        RefreshState();
+    }
+
+    private void ShowMore(bool more)
+    {
+        if (MoreDurations.IsVisible != more)
+        {
+            StartTransition(QuickActions);
+        }
+        MoreDurations.IsVisible = more;
+        MoreText.Text = Localization.T(more ? "panel.less" : "panel.more");
+        Chevron.RenderTransform = new RotateTransform(more ? 180 : 0);
+        AutomationProperties.SetName(More, MoreText.Text);
+    }
+
+    /// <summary>Pin only by explicit request. An end or lost option always restores the full controls.</summary>
+    internal void SetCompact(bool compact)
+    {
+        if (compact != _compact)
+        {
+            StartTransition(Contents);
+        }
+        AppearancePage.IsVisible = false;
+        _compact = compact && _main.IsSessionActive && !_main.IsPartial && !_main.IsBusy;
+        RefreshState();
+    }
+
+    private void RefreshLayout()
+    {
+        var canPin = _main.IsSessionActive && !_main.IsPartial && !_main.IsBusy;
+        var appearance = AppearancePage.IsVisible;
+        // A successful tray toggle goes through Updating. Retain the requested
+        // layout while waiting, but let any system authorization sheet come first.
+        _compact &= _main.IsSessionActive && !_main.IsPartial;
+        Compact.IsVisible = canPin && !_compact && !appearance;
+        Expand.IsVisible = _compact;
+        Topmost = (_compact || IsFlyout) && !_main.IsBusy;
+        Width = Math.Min(MaxWidth, (_compact ? 320 : 408) + (IsFlyout ? 2 * FrameInset : 0));
+        HeaderArt.Height = appearance ? 108 : 148;
+        HeaderArt.IsVisible = !_compact;
+        Header.MinHeight = _compact ? 0 : HeaderArt.Height;
+        // A confirmed power option can make the deadline summary wrap to a second line.
+        var reserveDeadlineDetail = !_compact && !appearance && _main.IsTimedSession;
+        SessionDetail.MinHeight = reserveDeadlineDetail ? 32 : 0;
+        HeaderText.Margin = _compact ? new Thickness(16, 11, 54, 11)
+            : appearance ? new Thickness(22, 9, 108, 14)
+            : reserveDeadlineDetail ? new Thickness(22, 7, 136, 9)
+            : new Thickness(22, 14, 136, 20);
+        PanelBody.Margin = _compact ? new Thickness(12, 10) : new Thickness(20, 16, 20, 15);
+        PanelBody.Spacing = _compact ? 3 : _mode == StartMode.Process ? 5 : IsFlyout ? 8 : 12;
+        Options.Spacing = _mode == StartMode.Process ? 0 : 5;
+        Footer.IsVisible = !_compact && !appearance && _mode != StartMode.Profiles;
+        UpdateSky();
+        Options.IsVisible = !_compact && !appearance && !_main.NeedsRecovery && !_main.IsPaused && _mode != StartMode.Profiles &&
+            (!_main.IsBusy || _main.IsSessionActive);
+        if (!Options.IsVisible)
+        {
+            ResetOptions();
+        }
+        RefreshRecentDuration();
+    }
+
+    private void RefreshRecentDuration()
+    {
+        if (_main.CustomDurationMinutes is { } recent && !MainViewModel.PresetDurations.Contains(recent))
+        {
+            if (!Equals(StartRecent.CommandParameter, recent))
+            {
+                ConfigurePreset(StartRecent, recent);
+            }
+            StartRecent.IsVisible = true;
+            var label = Localization.FormatDuration(recent);
+            ((TextBlock)StartRecent.Content!).Text = label;
+            AutomationProperties.SetName(StartRecent, label);
+        }
+        else
+        {
+            StartRecent.IsVisible = false;
+        }
+    }
+
+    private void RefreshState()
+    {
+        if (!_main.IsSessionActive || _main.IsBusy || _compact || _main.IsPartial)
+        {
+            _restart = false;
+        }
+        if (!_main.CanStart && !_restart && _mode != StartMode.Duration)
+        {
+            ResetMode();
+        }
+        if (_main.IsBusy || (_main.CanRetry && _lastState?.Partial != _main.IsPartial))
+        {
+            AppearancePage.IsVisible = false;
+        }
+        AnimateSessionChange();
+        RefreshLayout();
+        var error = _main.NeedsRecovery || (_main.CanRetry && !_main.IsSessionActive);
+        RefreshHeader(error);
+        RefreshOptions();
+        RefreshActions();
+        RefreshProgress();
+    }
+
+    private void RefreshPreview()
+    {
+        ShowTrayFrame(TrayAnimation?.Current ?? TrayAnimator.Snapshot(_main));
+    }
+
+    internal void UseNativePreview(Func<string?, Bitmap?> read)
+    {
+        _readNativePreview = read;
+        ClearPreview();
+        ClearSwatches();
+        RefreshPreview();
+    }
+
+    // The menu bar can change its contrast or material independently of the
+    // selected theme. Cached frames must also expire while this window is hidden.
+    internal void InvalidateNativePreview()
+    {
+        if (_readNativePreview is not null)
+        {
+            ClearPreview();
+            ClearSwatches();
+            if (IsVisible)
+            {
+                RefreshPreview();
+            }
+        }
+    }
+
+    /// <summary>Reuse the frame already chosen by the tray, including hover. A hidden panel
+    /// never receives animation ticks. Keep just one state, theme and fill level in memory.</summary>
+    private void ShowTrayFrame(TrayFrame frame)
+    {
+        if (WindowState == WindowState.Minimized)
+        {
+            return;
+        }
+        var hasScene = _readNativePreview is not null && frame.Scene >= 0;
+        var basis = frame with { Glow = 0, Hover = 0, Scene = hasScene ? 0 : -1, LidPose = -1, LightPose = -1 };
+        if (basis != _previewBasis)
+        {
+            ClearPreview();
+            _previewBasis = basis;
+            RefreshSwatches();
+        }
+        // Keep both native loops, plus one replaceable frame for all transitions.
+        var transient = hasScene && (frame.LidPose >= 0 || frame.LightPose >= 0 ||
+            frame.Hover is > 0 and < TrayFrame.Lift);
+        var index = !hasScene ? frame.Hover * (TrayFrame.Peak + 1) + frame.Glow
+            : transient ? TransientPreview
+            : frame.Scene + (frame.Hover == 0 ? 0 : TrayFrame.SceneFrames);
+        ref var image = ref _previewImages[index];
+        if (image is null || transient)
+        {
+            var old = image;
+            image = _readNativePreview?.Invoke(null) ?? TrayIconPainter.Preview(frame);
+            TrayPreview.Source = image;
+            old?.Dispose();
+            return;
+        }
+        TrayPreview.Source = image;
+    }
+
+    private void ClearPreview()
+    {
+        TrayPreview.Source = null;
+        foreach (var image in _previewImages)
+        {
+            image?.Dispose();
+        }
+        Array.Clear(_previewImages);
+        _previewBasis = null;
+    }
+
+    private void RefreshHeader(bool error)
+    {
+        RefreshPreview();
+        SessionStatus.Text = _main.StatusText;
+        SessionDetail.Text = _main.IsProcessSession ? $"{Localization.T("mode.process_end")} · {_main.ActiveOptionsText}"
+            : _mode == StartMode.Process ? Localization.T("mode.process_hint")
+            : _mode == StartMode.Profiles ? Localization.T("mode.profile_hint")
+            : _main.IsSessionActive && !_main.IsTimedSession && _main.ProfileName is null && !_main.OnlyOnMains ? _main.ActiveOptionsText
+            : _main.Session.Phase == SessionPhase.Idle ? _main.NextOptionsText : _main.DetailText;
+        SessionDetail.IsVisible = !AppearancePage.IsVisible && !error && !string.IsNullOrEmpty(SessionDetail.Text);
+        SessionError.Text = _main.ErrorText;
+        SessionNotice.IsVisible = !string.IsNullOrEmpty(SessionError.Text);
+        Terrain.SetAwake(_main.IsSessionActive);
+        SessionNotice.Classes.Set("warning", !error);
+        SessionNotice.Classes.Set("error", error);
+        SessionError.Classes.Set("warning", !error);
+        SessionError.Classes.Set("error", error);
+
+        var countdown = (_main.IsTimedSession || _main.IsPaused) && !string.IsNullOrEmpty(_main.RemainingText);
+        SessionHeading.FlowDirection = countdown ? FlowDirection.LeftToRight : FlowDirection;
+        if (countdown)
+        {
+            ShowCountdown();
+        }
+        else
+        {
+            ResetCountdownHeight();
+            SessionHeading.LineHeight = double.NaN;
+            SessionHeading.FontSize = 25;
+            SessionHeading.Text = _main.IsBusy || error ? _main.StatusText
+                : _main.IsPaused ? Localization.T("mode.resume")
+                : _main.IsProcessSession ? _main.ProcessLabel
+                : _main.IsSessionActive ? Localization.FormatDuration(0) : Localization.T("panel.start_for");
+        }
+        SessionStatus.IsVisible = SessionHeading.Text != SessionStatus.Text;
+    }
+
+    /// <summary>Keep the same row and left edge. Tabular figures let the shorter m:ss
+    /// format use a larger size without measuring or padding the string on every tick.</summary>
+    private void ShowCountdown()
+    {
+        var text = _main.RemainingText;
+        var small = _compact || AppearancePage.IsVisible;
+        var lineHeight = small ? 52 : 68;
+        var fontSize = text.Length switch
+        {
+            <= 5 => small ? 42.3 : 54.25,
+            7 => small ? 32 : 41,
+            _ => small ? 27 : 35,
+        };
+        if (SessionHeading.LineHeight != lineHeight || SessionHeading.FontSize > fontSize)
+        {
+            ResetCountdownHeight();
+        }
+        else if (SessionHeading.FontSize < fontSize)
+        {
+            EaseCountdownHeight(SessionHeading.FontSize / fontSize);
+        }
+        SessionHeading.LineHeight = lineHeight;
+        SessionHeading.FontSize = fontSize;
+        SessionHeading.Text = text;
+    }
+
+    private void RefreshOptions()
+    {
+        SystemRow.IsVisible = _main.IsSessionActive && !_main.NeedsRecovery;
+        DisplaySwitch.IsEnabled = LidSwitch.IsEnabled = !_main.IsBusy && !_main.NeedsRecovery;
+        // While the system is processing a click keep the knob at the requested position.
+        // Only a completed response can confirm or roll back the selection.
+        var updating = _main.Session.Phase == SessionPhase.Updating;
+        DisplaySwitch.IsChecked = updating ? _main.PreventDisplaySleep : _main.DisplayChecked;
+        LidSwitch.IsChecked = updating ? _main.AllowClosedLid : _main.LidChecked;
+        DisplayHint.Text = Localization.T(_main.DisplayChecked ? "panel.screen_on" : "panel.screen_off");
+        LidHint.Text = Localization.T(_main.EffectiveLid ? "panel.lid_active" :
+            _main.AllowClosedLid ? "panel.lid_on" : "panel.lid_off");
+        ShowOptionMismatch(DisplaySwitch, DisplayWarning, DisplayHint, _main.PreventDisplaySleep, _main.EffectiveDisplay);
+        ShowOptionMismatch(LidSwitch, LidWarning, LidHint, _main.AllowClosedLid, _main.EffectiveLid);
+        var dense = _mode == StartMode.Process;
+        DisplayRow.MinHeight = LidRow.MinHeight = dense ? 44 : 55;
+        PowerRow.MinHeight = dense ? 44 : 52;
+        PowerHint.IsVisible = !dense;
+        if (dense)
+        {
+            DisplayHint.IsVisible = LidHint.IsVisible = false;
+        }
+    }
+
+    private void RefreshActions()
+    {
+        RefreshModes();
+        QuickActions.IsEnabled = _main.CanStart || _restart;
+        AppearanceButton.IsEnabled = !_main.IsBusy;
+        ExtendSession.IsVisible = _main.CanExtend;
+        StopSession.IsVisible = _main.HasSession && !_main.IsBusy;
+        ActiveActions.IsVisible = ExtendSession.IsVisible || StopSession.IsVisible;
+        // Keep session controls available in settings, but reserve the accent for Done.
+        var highlight = !AppearancePage.IsVisible && !_main.CanRetry;
+        ExtendSession.Classes.Set("primary", highlight);
+        StopSession.Classes.Set("primary", !ExtendSession.IsVisible && highlight);
+        CancelSession.IsVisible = _main.CanCancel;
+        CancelText.Text = _main.CancelText;
+        RetryActions.IsVisible = RetrySession.IsVisible = _main.CanRetry;
+        KeepApplied.IsVisible = _main.CanRetry && _main.IsPartial;
+        RetryText.Text = Localization.T(_main.NeedsRecovery ? "panel.recover" : "panel.retry");
+        SessionActions.IsVisible = ActiveActions.IsVisible || CancelSession.IsVisible || RetrySession.IsVisible;
+    }
+
+    private void ShowOptionMismatch(ToggleSwitch toggle, TextBlock warning, TextBlock hint, bool requested, bool applied)
+    {
+        warning.IsVisible = _main.IsPartial && requested != applied;
+        warning.Text = warning.IsVisible ? Localization.T(applied ? "panel.still_on" : "panel.unavailable") : null;
+        hint.IsVisible = !warning.IsVisible;
+        AutomationProperties.SetHelpText(toggle, warning.Text ?? hint.Text);
+    }
+
+    private void RefreshCountdown()
+    {
+        RefreshPreview();
+        if (_main.IsTimedSession || (_main.IsPaused && _main.RemainingText.Length > 0))
+        {
+            ShowCountdown();
+        }
+        RefreshProgress();
+    }
+
+    private void RefreshProgress()
+    {
+        if (!_extensionStart.HasValue)
+        {
+            DrawProgress(_main.SessionProgress);
+        }
+    }
+
+    private void DrawProgress(double? progress)
+    {
+        Terrain.SetScene(_main.Theme == "system" ? TrayAnimator.SystemTheme : _main.Theme, progress);
+        Winter.Progress = progress;
+        Surround.SetDepth(progress);
+        var showProgress = !_compact && progress.HasValue && !_main.IsBusy && !_main.NeedsRecovery;
+        // Winter already shows the time remaining around the moon.
+        ProgressBadge.IsVisible = showProgress && !Winter.IsVisible;
+        if (showProgress)
+        {
+            ProgressRing.SweepAngle = Math.Clamp(progress.GetValueOrDefault(), 0, 1) * 360;
+        }
+    }
+}

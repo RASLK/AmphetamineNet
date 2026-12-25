@@ -6,7 +6,7 @@ namespace AmphetamineNet;
 /// <summary>Buffered log — doesn't block UI/heartbeat on every AppendAllText.</summary>
 internal static class AppLog
 {
-    private const string Path = "/tmp/amphetamine-net.log";
+    private static readonly string Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "amphetamine-net.log");
     private static readonly ConcurrentQueue<(DateTime Timestamp, string Message)> Queue = new();
     private static int _flushScheduled;
 

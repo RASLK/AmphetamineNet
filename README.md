@@ -15,13 +15,9 @@
 
 [![CI](https://github.com/RASLK/AmphetamineNet/actions/workflows/ci.yml/badge.svg)](https://github.com/RASLK/AmphetamineNet/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
-[![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey.svg)](#requirements)
+[![Platforms: macOS, Windows, Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey.svg)](#requirements)
 
-A lightweight **macOS** menu bar utility that keeps your Mac awake — an open-source alternative
-to [Amphetamine](https://apps.apple.com/app/amphetamine/id937984704), built with **Avalonia + .NET 10**.
-
-Live in the menu bar (no Dock icon), start a session for a fixed duration or indefinitely, and
-optionally keep the Mac awake even with the lid closed or the display asleep.
+AmphetamineNet keeps the computer awake for a set time or indefinitely on **macOS, Windows and Linux**. It is an open-source alternative to [Amphetamine](https://apps.apple.com/app/amphetamine/id937984704), built with **Avalonia + .NET 10**.
 
 ## Stack
 
@@ -30,51 +26,89 @@ optionally keep the Mac awake even with the lid closed or the display asleep.
 | UI | Avalonia 12, FluentTheme |
 | Runtime | .NET 10 (LTS) |
 | MVVM | CommunityToolkit.Mvvm (source generators) |
-| Power management | IOKit `IOPMAssertion*` (system/display sleep) + IOKit clamshell state + `pmset disablesleep` via a scoped, passwordless `sudoers` helper |
-| Native interop | Direct `objc_msgSend` calls (menu bar–only "Accessory" activation policy) |
-| Packaging | `hdiutil`-built DMG, GitHub Actions |
+| Power management | IOKit and optional Power Protect on macOS, Power Requests on Windows, logind and ScreenSaver D-Bus on Linux |
+| Native interop | `objc_msgSend` for macOS window activation, Win32 for Windows Power Requests |
+| Packaging | macOS DMGs built with `hdiutil`, self-contained ZIP for Windows x64 and TAR.GZ for Linux x64 |
 
 ## Features
 
-- Menu bar–only app: no Dock icon, no application menu — everything lives in the tray icon
-- Tray menu groups: **Timer**, **Modifiers**, **Language**, then **Start/Stop Session**
-- Start / stop a keep-awake session from the tray; picking a timer duration starts the session
-- Built-in durations: **Indefinitely**, 5 / 15 / 30 minutes, 1 / 2 / 5 hours, plus a remembered custom duration
-- Live countdown next to **Active** while a timed session is running
-- Dynamic pill tray icon: black when idle, green for timed sessions, red for indefinite; closed-lid and display modifiers change the fill and side bars
-- **Allow closed lid** — keeps the Mac fully awake with the lid closed, on both AC and battery power
-- **Keep display awake** — in addition to preventing system sleep, also prevents the display from sleeping
-- UI localization for major languages (selectable from the tray)
-- Settings persist across launches (`~/Library/Application Support/AmphetamineNet/settings.json`)
-- Built-in workaround for the macOS 26 `Avalonia.Native` render-timer crash (`CVDisplayLinkCreateWithActiveCGDisplays`, error `-6661`) via a small interpose dylib
+- On macOS, click the menu bar icon to open the controls below it. Click again or switch windows to dismiss without stopping the session. **Appearance** lets you hide the countdown next to the icon. Windows uses the primary click for the flyout and the secondary click for the native menu. Linux keeps the startup window and can open a flyout when the desktop forwards activation and X11 supplies a pointer location.
+- **Until** takes a local time today or tomorrow. **Process** follows an already running process by PID and start time. Losing access or exiting ends the session. Stopping a session never terminates the selected process.
+- Select **Only on AC power** before starting. On battery or unknown power the app releases its requests. A duration resumes with its remaining time. Absolute deadlines and process exits still apply during the pause.
+- **Profiles** saves named combinations of duration, display, lid and power options. A profile starts one session without changing the usual quick-start preferences.
+- Open **Appearance** from the tray or the panel. Keep **System** (default) or select one of 18 illustrated themes. The panel and custom timer use the same palette. Changing themes keeps the current session and its deadline.
+- **Animations** controls the tray icon, flyout transitions and landscape. The landscape pauses when you minimize or close the panel or switch to the mini panel. The native macOS tray also respects **Reduce Motion** without changing the saved preference. With animations off, the scene still shows how far the timer has progressed.
+- Open the panel from the tray to see the session status, applied options, remaining time and end time. On Linux the panel opens at startup, including on desktops without a tray.
+- The tray menu shows status and warnings, offers start and stop, and lets you extend a timed session by 15 minutes. Quick starts for 15, 30 and 60 minutes appear when available. Choose the full set of durations from **Timer**. Selecting a duration starts a session or restarts its timer.
+- In the flyout, use **∞** to switch from a regular timer to an unlimited session. The same button now starts a fresh timer for your last duration, or one hour if you have yet to choose one. Click anywhere on an option row to toggle it.
+- Presets are **Indefinitely**, 5 / 15 / 30 minutes and 1 / 2 / 5 / 8 hours. A custom duration accepts 1–1,440 minutes and is remembered.
+- Choose **Mini panel · always on top** for a live countdown with extend and stop controls. Expand it with Esc. On Linux, the tray shows the deadline and the panel shows seconds. During a session the switches show the options accepted by the OS. After a partial failure, retry or save the working mode.
+- **Keep display awake** requests that the display stay on. **Allow closed lid** enables the optional macOS feature described below. The status shows when a requested feature could not be applied or when restoring sleep needs a retry.
+- Language and settings persist between launches. Settings are stored in `AmphetamineNet/settings.json` under the user application-data directory. Change the language from the tray or the panel.
+- A small interpose dylib provides a workaround for the `Avalonia.Native` render-timer crash on macOS 26 (`CVDisplayLinkCreateWithActiveCGDisplays`, error `-6661`).
+
+## Reading the tray icon
+
+**In the macOS menu bar**, a crescent means idle and ∞ means the session has no time limit. The theme extends around the laptop. Snow falls over the banks in New Year, fireflies move among the trees in Forest, and the sun dips towards the water in Sunset. When the countdown appears, the scene fits inside the laptop so the button keeps its width.
+
+Hover over the icon to see it respond or click to open the flyout. In **Appearance**, use the arrows or **Page Up** and **Page Down** to browse six previews at a time. Hover over a tile or use **Tab** to see it move. Click to apply the theme. **System** is available on all three pages. The gallery reopens on the page with your current theme.
+
+![Browsing all three pages and applying the new themes during an unlimited session](docs/media/tray-gallery.gif)
+
+![Opening the flyout, visiting Until and Profiles, and selecting New Year](docs/media/tray-modes.gif)
+
+**Appearance → Show time left in the menu bar** controls the digits beside the laptop on macOS. Turn it off for a full-size laptop and landscape. The timer keeps running and the flyout still shows the exact time. In both layouts the line along the base shortens in 16 steps. Below an hour the digits grow slightly. The menu bar button stays 80 points wide.
+
+![The countdown changes from 1:00:00 to 59:59, responds to hover, then shows two later points in the session](docs/media/tray-timer.gif)
+
+**Check the silhouette.** When macOS accepts the closed-lid request, the display pivots on its hinge. The keyboard and trackpad appear briefly before the outer cover settles over them. The session symbol is visible on the cover. The icon does not track the physical lid position. Display protection changes the entire visible surface. It turns bright on a dark menu bar and dark on a light one. With both options enabled, the cover carries the same contrast. A small zigzag on the front edge means AC power is required. Windows and Linux use a monitor outline for display protection and two pins for AC power. An orange exclamation mark indicates partial protection.
+
+![Unlimited sessions, display protection, showing and hiding the countdown, and closed-lid mode in New Year](docs/media/tray-options.gif)
+
+**Hover anywhere on an option row.** In New Year, snow swirls inside the globe, a sleigh flies above the closed laptop and a light travels along the power cable. Click the artwork, label or switch to change the option. [Compare the three animated controls in all 18 themes](docs/media/tray-illustrations-ru.gif) (Russian captions).
+
+![Animated snow globe, sleigh and power cable](docs/media/tray-snow.gif)
+
+These GIFs pair frames from the AppKit button and the Avalonia flyout on a plain background. The test session simulates power responses and pointer events. The timer example skips ahead to 30:00 and 9:59.
+
+### Watch the landscape change
+
+The theme flows across the header, paper, margins, controls and option artwork. Liquid Glass uses painted reflections in the panel. On macOS 26 and later, builds with the corresponding SDK use an AppKit glass backing under the active menu bar icon. Reduce Transparency and Increase Contrast select the opaque fallback.
+
+![All 18 flyout themes with animated borders and option artwork](docs/media/tray-seasons.gif)
+
+Snow builds up on the roof and the fir tree in **New Year**. The sun sets behind the ridge in **Sunset**, the moon rises in **Midnight** and the sun rises in **Daylight**. In **Forest**, fireflies light up the clearing. Reflections move across the surface in **Liquid Glass**.
+
+The second page adds **Aurora**, **Ocean**, **Sakura**, **Dunes**, **Cosmos** and **Metropolis**. As the timer runs down, the northern lights rise, a sailboat moves, blossoms open, the sun dips, a ringed planet travels across the sky and city windows light up. Turning off animation preserves these progress cues.
+
+The third page features **Rain**, **Koi**, **Vinyl**, **Express**, **Balloon** and **Ink**. Watch the record spin as the stylus moves inwards, follow the engine across a viaduct or see a crane rise above the mist.
+
+A moon means idle, a clock means a timed session, ∞ means unlimited and a triangle means the session ends with a process. Two bars indicate a pause. Three dots indicate an operation in progress. A cross means a failure and the return arrow means sleep settings need to be restored.
 
 ## How "closed lid" works
 
-macOS normally forces sleep when the lid is closed, unless a clamshell-mode override is active
-(the same mechanism used when an external display is connected). AmphetamineNet combines two
-pieces to keep the Mac awake with the lid closed, on battery as well as on AC power:
+**Allow closed lid** is off by default. When you select it and start a session, the app checks existing sleep settings. It uses IOKit and, when needed, Power Protect. The default keep-awake session uses IOKit and needs no administrator prompt.
 
-1. **IOKit clamshell assertion** (`kPMSetClamshellSleepState` on `IOPMrootDomain`) — works while the app is running.
-2. **`pmset -a disablesleep 1`** — the setting IOKit's `SleepDisabled` flag actually depends on. Running this without a password prompt every time requires a one-time `sudo` grant.
-
-On first use of "Allow closed lid", AmphetamineNet asks for administrator credentials **once**,
-via a native macOS prompt, to install a narrowly scoped `sudoers.d` rule
-(`/etc/sudoers.d/amphetamine-net`) that allows only:
+If Power Protect is needed and the rule is missing, macOS may prompt for administrator authorization to install `/etc/sudoers.d/amphetamine-net`. The rule grants the current user passwordless access to these two commands only.
 
 ```
 /usr/bin/pmset -a disablesleep 1
 /usr/bin/pmset -a disablesleep 0
 ```
 
-for the current user, without a password. From then on, sessions with a closed lid start and
-stop without any further prompts. A background heartbeat re-applies the clamshell assertion
-every 30 seconds in case the OS resets it.
+The app periodically checks clamshell protection during the session. When you disable the option or end the session, it restores the sleep setting if it changed that setting. If the app cannot confirm restoration, use **Restore sleep settings** to retry. Physical closed-lid behavior depends on the Mac and its power state.
+
+## Windows and Linux
+
+- **Windows** uses separate `SystemRequired` and `DisplayRequired` Power Requests. Windows can end these requests when you explicitly put the computer to sleep. Modern Standby on battery can limit their duration.
+- **Linux** uses a systemd-logind sleep inhibitor. Keeping the display on requires a graphical session with `DBUS_SESSION_BUS_ADDRESS` and `org.freedesktop.ScreenSaver`. If the display request fails or its service disappears, the app reports the missing display protection.
+- The closed-lid option is available on macOS.
 
 ## Requirements
 
-- **macOS 12 (Monterey) or later** — this app does not run on other platforms, and the Avalonia window shows an explanatory message if launched elsewhere
+- Desktop session on **macOS 12+**, **Windows** or **Linux**. Linux requires systemd-logind for the system inhibitor.
 - [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (for building from source)
-- Xcode Command Line Tools (`clang`) — needed once, to build the small CVDisplayLink interpose dylib
+- Xcode Command Line Tools (`clang`) for building the native libraries on a Mac.
 
 ## Build & run
 
@@ -84,18 +118,16 @@ cd AmphetamineNet
 dotnet restore
 ```
 
-### Run from source (recommended for development)
+### Run from source on macOS
 
-`run-macos.sh` builds the interpose dylib if missing, builds the app, and runs it with the
-environment variables the macOS 26 render-timer workaround needs:
+`run-macos.sh` builds the app and runs it with the environment variables for the macOS 26 render-timer workaround.
 
 ```bash
 ./run-macos.sh          # Debug build
 ./run-macos.sh Release  # Release build
 ```
 
-Logs are written to `/tmp/amphetamine-net-run.log` (runtime) and `/tmp/amphetamine-net.log`
-(in-app diagnostics).
+The macOS script writes process output to `/tmp/amphetamine-net-run.log`. The app writes diagnostics to `amphetamine-net.log` in the directory returned by `Path.GetTempPath()` on each platform.
 
 ### Plain `dotnet run`
 
@@ -103,27 +135,31 @@ Logs are written to `/tmp/amphetamine-net-run.log` (runtime) and `/tmp/amphetami
 dotnet run -c Release
 ```
 
-This also works, but on macOS 26+ the app self-relaunches once with
-`DYLD_INSERT_LIBRARIES` set to the CVDisplayLink fix dylib (built automatically by the
-`BuildCvDisplayLinkFix` MSBuild target the first time you build on macOS).
+On macOS, the standard .NET 10 apphost launch loads the CVDisplayLink fix directly. The first click reuses a hidden, premeasured flyout. Launching the executable directly can still use the relaunch fallback. Windows and Linux use their standard launch commands.
 
-### Local publish (single-file, self-contained)
+### Local self-contained builds
+
+The project defaults to version `1.1.0`. When building on a Mac, `AmphetamineNet.csproj` compiles the native libraries for the selected macOS RID.
 
 ```bash
-dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 -o publish/osx-arm64   # Apple Silicon
-dotnet publish AmphetamineNet.csproj -c Release -r osx-x64   -o publish/osx-x64     # Intel
+dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 --self-contained true -o publish/osx-arm64
+dotnet publish AmphetamineNet.csproj -c Release -r osx-x64 --self-contained true -o publish/osx-x64
+dotnet publish AmphetamineNet.csproj -c Release -r win-x64 --self-contained true -o publish/win-x64
+dotnet publish AmphetamineNet.csproj -c Release -r linux-x64 --self-contained true -o publish/linux-x64
 ```
+
+Run the executable from its output directory on the matching OS and architecture. Linux still requires the desktop system libraries and the services used by its power requests.
 
 ### Build a DMG locally
 
 ```bash
-clang -dynamiclib -o Native/libcvdisplaylink_fix.dylib Native/cvdisplaylink_fix.c \
-  -framework CoreVideo -framework CoreGraphics -install_name @rpath/libcvdisplaylink_fix.dylib
+version=1.1.0
 
-dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 -o publish/osx-arm64 -p:UseAppHost=true
+dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 -o publish/osx-arm64 --self-contained true \
+  -p:Version="$version" -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
 
 packaging/macos/create-app-dmg.sh \
-  publish/osx-arm64/AmphetamineNet 1.0.0 dist/AmphetamineNet-1.0.0-macos-arm64.dmg \
+  publish/osx-arm64/AmphetamineNet "$version" "dist/AmphetamineNet-${version}-macos-arm64.dmg" \
   Assets/tray.png publish/osx-arm64/libcvdisplaylink_fix.dylib
 ```
 
@@ -131,17 +167,26 @@ packaging/macos/create-app-dmg.sh \
 
 | Workflow | Purpose |
 | --- | --- |
-| `ci.yml` | Builds the project on every push/PR to `main` (macOS runner) |
-| `macos-pack.yml` | Publishes `osx-arm64` and `osx-x64`, builds a DMG + `.sha256sum` for each — runnable manually or from `release.yml` |
-| `release.yml` | On a `vX.Y.Z` tag → runs `macos-pack.yml` → publishes a GitHub Release with both DMGs |
+| `ci.yml` | Builds and tests in Release on macOS, Windows and Ubuntu on pushes and pull requests to `main`, manual runs and calls via `workflow_call`. Release calls also build the versioned Windows x64 ZIP and Linux x64 TAR.GZ. |
+| `macos-pack.yml` | Builds separate DMGs for Apple Silicon (`osx-arm64`) and Intel (`osx-x64`). Runs manually or from either release workflow. |
+| `release.yml` | Pushing a single `vX.Y.Z` tag runs CI and packaging with that version, then publishes the release. A manual run with a version and no tag runs checks and builds packages without publishing. |
+| `release-branch.yml` | A separate push to `release` increments the patch of the latest stable `vX.Y.Z` tag, creates the next tag and runs the release jobs. |
+| `release-publish.yml` | After all checks and packaging jobs succeed, publishes the GitHub Release with all four packages and a Homebrew cask, then updates the Homebrew tap. |
 
-```bash
-git tag v1.0.0
-git push origin v1.0.0
-```
+Use one release path per version. For a manually chosen version, check the tags on GitHub and push only the intended tag. The automatic patch release uses a separate push to `release`.
+
+Each package has a corresponding `.sha256sum` file. For example, version `1.1.0` uses `AmphetamineNet-1.1.0-win-x64.zip` and `AmphetamineNet-1.1.0-linux-x64.tar.gz`. These self-contained archives hold an application folder. Extract the archive and run `AmphetamineNet.exe` on Windows or `./AmphetamineNet` on Linux from that folder.
 
 **macOS note:** DMGs are unsigned (no Apple Developer ID). On first launch, right-click the app
 → **Open** to bypass Gatekeeper's unidentified-developer warning.
+
+Run the tests locally with the following command.
+
+```bash
+dotnet test Tests/AmphetamineNet.Tests.csproj -c Release
+```
+
+The tests verify application behavior with simulated responses from the OS. Real desktop, hardware sleep, lid and battery behavior require testing on the target systems.
 
 ## Architecture
 
@@ -152,15 +197,20 @@ AmphetamineNet/
   Services/
     AppSettings.cs          # JSON-persisted user settings
     Localization.cs         # tray UI strings for major languages
-    TrayIconPainter.cs      # dynamic pill tray icon (SkiaSharp)
+    TrayIconPainter.cs      # mode and option glyphs for tray and panel (SkiaSharp)
+    AwakeSession.cs          # session lifecycle, timing and recovery
+    IKeepAwakeProvider.cs    # platform provider contract
     MacKeepAwakeService.cs  # IOPM assertions, clamshell state, pmset orchestration
-    PowerProtect.cs          # one-time passwordless sudoers installation for pmset
+    WindowsKeepAwakeProvider.cs # Windows Power Requests
+    LinuxKeepAwakeProvider.cs   # logind and D-Bus screen inhibition
+    PowerProtect.cs          # opt-in macOS pmset authorization and recovery
   Native/
     IoKitNative.cs           # IOKit / CoreFoundation P/Invoke declarations
     MacAppActivation.cs      # Accessory ↔ Regular NSApplication activation policy switching
     cvdisplaylink_fix.c       # interpose dylib source for the macOS 26 render-timer crash
   ViewModels/               # MVVM view models (CommunityToolkit.Mvvm)
-  Views/                    # custom duration prompt
+  Views/                    # session panel, tray menu and custom duration dialog
+  Tests/                    # isolated app and provider tests
 ```
 
 ## License

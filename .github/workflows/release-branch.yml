@@ -1,16 +1,7 @@
 # Auto-release on push to the `release` branch.
 #
-# Usage: just merge/push into `release` — no manual `git tag` needed.
-#   git checkout release
-#   git merge main
-#   git push
-#
-# The workflow looks at the latest `vX.Y.Z` tag, bumps the patch number,
-# tags the commit, and runs the same build + publish pipeline as a manual
-# `git tag vX.Y.Z && git push --tags` would.
-#
-# To bump major/minor instead, tag manually first (e.g. `git tag v1.1.0 &&
-# git push --tags`) — the next branch push will then continue from v1.1.x.
+# For a specific version, push a single vX.Y.Z tag instead (release.yml).
+# The branch path creates its tag only after tests and all four packages succeed.
 
 name: Release (auto-tag on branch push)
 
@@ -28,7 +19,7 @@ permissions:
 
 jobs:
   version:
-    name: Bump version and tag
+    name: Resolve next stable patch
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.bump.outputs.version }}
@@ -38,31 +29,30 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Compute next patch version and push tag
+      - name: Compute next patch version
         id: bump
         run: |
           set -euo pipefail
 
-          git fetch --tags --force
-          LATEST="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sort -V | tail -n1)"
-
+          LATEST="$(git tag -l 'v*' | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/' | sort -V | tail -n1)"
           if [[ -z "$LATEST" ]]; then
             NEXT="v1.0.0"
           else
             V="${LATEST#v}"
             IFS='.' read -r MAJOR MINOR PATCH <<< "$V"
-            NEXT="v${MAJOR}.${MINOR}.$((PATCH + 1))"
+            NEXT="v${MAJOR}.${MINOR}.$((10#$PATCH + 1))"
           fi
 
           echo "Latest tag: ${LATEST:-<none>} -> next tag: ${NEXT}"
 
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag "$NEXT"
-          git push origin "$NEXT"
-
           echo "tag=${NEXT}" >> "$GITHUB_OUTPUT"
           echo "version=${NEXT#v}" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
 
   macos:
     needs: version
@@ -70,8 +60,18 @@ jobs:
     with:
       version: ${{ needs.version.outputs.version }}
 
+  tag:
+    needs: [version, ci, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tag the tested commit
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: git push origin "$GITHUB_SHA:refs/tags/$TAG"
+
   release:
-    needs: [version, macos]
+    needs: [version, tag]
     uses: ./.github/workflows/release-publish.yml
     with:
       version: ${{ needs.version.outputs.version }}

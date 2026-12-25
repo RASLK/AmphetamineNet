@@ -1,5 +1,4 @@
-# Reusable "publish" step: turns already-built macOS artifacts (uploaded by
-# macos-pack.yml earlier in the same run) into a GitHub Release + Homebrew cask.
+# Publish only the four verified packages from this run, plus the generated cask.
 # Called by release.yml (manual tag) and release-branch.yml (auto-bumped tag).
 
 name: Release (publish)
@@ -30,13 +29,28 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      - name: Verify the four release packages
+        env:
+          PACKAGE_VERSION: ${{ inputs.version }}
+        working-directory: artifacts
+        run: |
+          set -euo pipefail
+          for suffix in macos-arm64.dmg macos-intel.dmg win-x64.zip linux-x64.tar.gz; do
+            file="AmphetamineNet-$PACKAGE_VERSION-$suffix"
+            test -s "$file"
+            sha256sum "$file" | diff -u "$file.sha256sum" -
+          done
+
       - name: Generate Homebrew cask
+        env:
+          PACKAGE_VERSION: ${{ inputs.version }}
+          RELEASE_TAG: ${{ inputs.tag }}
         shell: bash
         run: |
           set -euo pipefail
 
-          VERSION='${{ inputs.version }}'
-          TAG='${{ inputs.tag }}'
+          VERSION="$PACKAGE_VERSION"
+          TAG="$RELEASE_TAG"
           REPO='${{ github.repository }}'
           RELEASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
 
@@ -100,15 +114,23 @@ jobs:
             | --- | --- |
             | macOS Apple Silicon | `AmphetamineNet-*-macos-arm64.dmg` |
             | macOS Intel | `AmphetamineNet-*-macos-intel.dmg` |
+            | Windows x64 | `AmphetamineNet-*-win-x64.zip` |
+            | Linux x64 | `AmphetamineNet-*-linux-x64.tar.gz` |
             | Homebrew Cask | `AmphetamineNet-*-homebrew-cask.rb` |
 
-            Each package has a matching **`.sha256sum`** — verify with:
+            Extract the full Windows or Linux archive before running the executable. Each platform package has a matching **`.sha256sum`** — verify with:
             `shasum -a 256 -c AmphetamineNet-….sha256sum`
 
-            The release also includes a ready-to-publish Homebrew cask file. Copy it into your tap repository, update the cask filename if needed, and publish the tap commit.
+            The Homebrew cask selects the macOS download for your processor.
 
             **Unsigned build:** if Gatekeeper blocks the app, right-click → **Open**.
-          files: artifacts/*
+          fail_on_unmatched_files: true
+          files: |
+            artifacts/*.dmg
+            artifacts/*.zip
+            artifacts/*.tar.gz
+            artifacts/*.sha256sum
+            artifacts/*-homebrew-cask.rb
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -120,6 +142,8 @@ jobs:
           path: homebrew-tap
 
       - name: Update Homebrew Cask
+        env:
+          PACKAGE_VERSION: ${{ inputs.version }}
         run: |
           # Создаем папку Casks, если её нет
           mkdir -p homebrew-tap/Casks
@@ -134,5 +158,7 @@ jobs:
           git add Casks/amphetaminenet.rb
 
           # Если изменений нет (например, перезапуск джобы), не падаем с ошибкой
-          git commit -m "Update AmphetamineNet to ${{ inputs.version }}" || echo "No changes to commit"
-          git push
+          if ! git diff --cached --quiet; then
+            git commit -m "Update AmphetamineNet to $PACKAGE_VERSION"
+            git push
+          fi

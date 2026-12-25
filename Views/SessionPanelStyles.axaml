@@ -1,0 +1,448 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:local="using:AmphetamineNet.Views"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Styles.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="PanelPaper">#FAFAFE</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelInk">#20213A</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelMuted">#555A75</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelLine">#DADCEA</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelAccent">#5345C6</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelOnAccent">#FFFFFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelTint">#DEDDFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelSecondary">#EEEDFA</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelHover">#4436AA</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarning">#804100</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarningTint">#FFF0D5</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelError">#A1253D</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelErrorTint">#FFE6E9</SolidColorBrush>
+                    <Color x:Key="SkyStart">#232758</Color>
+                    <Color x:Key="SkyMiddle">#393D80</Color>
+                    <Color x:Key="SkyEnd">#6E70B4</Color>
+                    <SolidColorBrush x:Key="FarHill">#8F86D0</SolidColorBrush>
+                    <SolidColorBrush x:Key="MiddleHill">#695FAF</SolidColorBrush>
+                    <SolidColorBrush x:Key="CloseHill">#504B92</SolidColorBrush>
+                    <SolidColorBrush x:Key="Trees">#393671</SolidColorBrush>
+                    <SolidColorBrush x:Key="Edge">#23254B</SolidColorBrush>
+                    <SolidColorBrush x:Key="Roof">#D1C6FF</SolidColorBrush>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="PanelPaper">#161722</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelInk">#F3F3FC</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelMuted">#B6B9D2</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelLine">#37384B</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelAccent">#BAB4FF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelOnAccent">#1C1741</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelTint">#39365C</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelSecondary">#282A3F</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelHover">#D3CFFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarning">#FFD08A</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarningTint">#4B341D</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelError">#FFBAC4</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelErrorTint">#502632</SolidColorBrush>
+                    <Color x:Key="SkyStart">#1C1D3D</Color>
+                    <Color x:Key="SkyMiddle">#302E65</Color>
+                    <Color x:Key="SkyEnd">#52458F</Color>
+                    <SolidColorBrush x:Key="FarHill">#796CBE</SolidColorBrush>
+                    <SolidColorBrush x:Key="MiddleHill">#5A519D</SolidColorBrush>
+                    <SolidColorBrush x:Key="CloseHill">#40397B</SolidColorBrush>
+                    <SolidColorBrush x:Key="Trees">#292854</SolidColorBrush>
+                    <SolidColorBrush x:Key="Edge">#191C3D</SolidColorBrush>
+                    <SolidColorBrush x:Key="Roof">#B0A1F0</SolidColorBrush>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="{x:Static local:PanelTheme.Sunset}">
+                    <SolidColorBrush x:Key="PanelPaper">#FFF9F4</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelInk">#42232D</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelMuted">#77535C</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelLine">#E8D3CB</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelAccent">#A93547</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelOnAccent">#FFFFFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelTint">#FAD8CD</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelSecondary">#F7E7DF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelHover">#8A2C40</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarning">#824100</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarningTint">#FFEBD1</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelError">#A1253D</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelErrorTint">#FFE6E9</SolidColorBrush>
+                    <Color x:Key="SkyStart">#422039</Color>
+                    <Color x:Key="SkyMiddle">#73304A</Color>
+                    <Color x:Key="SkyEnd">#B66059</Color>
+                    <SolidColorBrush x:Key="FarHill">#E99A71</SolidColorBrush>
+                    <SolidColorBrush x:Key="MiddleHill">#B86360</SolidColorBrush>
+                    <SolidColorBrush x:Key="CloseHill">#93425D</SolidColorBrush>
+                    <SolidColorBrush x:Key="Trees">#662C49</SolidColorBrush>
+                    <SolidColorBrush x:Key="Edge">#351F38</SolidColorBrush>
+                    <SolidColorBrush x:Key="Roof">#F5BE8A</SolidColorBrush>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="{x:Static local:PanelTheme.Forest}">
+                    <SolidColorBrush x:Key="PanelPaper">#13231F</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelInk">#EAF9EF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelMuted">#B0CCBF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelLine">#34534A</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelAccent">#9ADEAB</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelOnAccent">#103420</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelTint">#2F5343</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelSecondary">#203932</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelHover">#BAF0C3</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarning">#FFD795</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarningTint">#483519</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelError">#FFBAC4</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelErrorTint">#502632</SolidColorBrush>
+                    <Color x:Key="SkyStart">#112C2B</Color>
+                    <Color x:Key="SkyMiddle">#205346</Color>
+                    <Color x:Key="SkyEnd">#44765A</Color>
+                    <SolidColorBrush x:Key="FarHill">#7CA77C</SolidColorBrush>
+                    <SolidColorBrush x:Key="MiddleHill">#517D63</SolidColorBrush>
+                    <SolidColorBrush x:Key="CloseHill">#386553</SolidColorBrush>
+                    <SolidColorBrush x:Key="Trees">#224737</SolidColorBrush>
+                    <SolidColorBrush x:Key="Edge">#142D2C</SolidColorBrush>
+                    <SolidColorBrush x:Key="Roof">#B7D995</SolidColorBrush>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="{x:Static local:PanelTheme.NewYear}">
+                    <SolidColorBrush x:Key="PanelPaper">#101833</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelInk">#F2F7FF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelMuted">#B9C9E9</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelLine">#3A517D</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelAccent">#A9D4FF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelOnAccent">#14294F</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelTint">#304A7D</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelSecondary">#22365F</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelHover">#C9E6FF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarning">#FFD994</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarningTint">#513921</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelError">#FFBAC4</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelErrorTint">#502632</SolidColorBrush>
+                    <Color x:Key="SkyStart">#111A3B</Color>
+                    <Color x:Key="SkyMiddle">#1D2E5B</Color>
+                    <Color x:Key="SkyEnd">#294477</Color>
+                    <SolidColorBrush x:Key="FarHill">#8CA9D1</SolidColorBrush>
+                    <SolidColorBrush x:Key="MiddleHill">#577BAA</SolidColorBrush>
+                    <SolidColorBrush x:Key="CloseHill">#3C5F92</SolidColorBrush>
+                    <SolidColorBrush x:Key="Trees">#273F6A</SolidColorBrush>
+                    <SolidColorBrush x:Key="Edge">#1A2E54</SolidColorBrush>
+                    <SolidColorBrush x:Key="Roof">#DBEAFF</SolidColorBrush>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="{x:Static local:PanelTheme.Glass}">
+                    <SolidColorBrush x:Key="PanelPaper">#E3EFFC</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelInk">#142B49</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelMuted">#405775</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelLine">#42809BC0</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelAccent">#0759AD</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelOnAccent">#FFFFFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelTint">#F5F9FFFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelSecondary">#A5FFFFFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelHover">#054B96</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarning">#7D4200</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarningTint">#FFF2D6</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelError">#9C173E</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelErrorTint">#FFE5EA</SolidColorBrush>
+                    <Color x:Key="SkyStart">#123368</Color>
+                    <Color x:Key="SkyMiddle">#145896</Color>
+                    <Color x:Key="SkyEnd">#7EBEEC</Color>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="{x:Static local:PanelTheme.Aurora}">
+                    <SolidColorBrush x:Key="PanelPaper">#11182B</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelInk">#EBF9FA</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelMuted">#ACC8D5</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelLine">#364B61</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelAccent">#93E6CC</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelOnAccent">#112B29</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelTint">#263B50</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelSecondary">#1B2A40</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelHover">#B8F4DD</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarning">#FFD898</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarningTint">#48382B</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelError">#FFC1CF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelErrorTint">#4A2A43</SolidColorBrush>
+                    <Color x:Key="SkyStart">#10182F</Color>
+                    <Color x:Key="SkyMiddle">#203B52</Color>
+                    <Color x:Key="SkyEnd">#325B69</Color>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="{x:Static local:PanelTheme.Ocean}">
+                    <SolidColorBrush x:Key="PanelPaper">#EDF9F8</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelInk">#132E43</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelMuted">#3A5C6E</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelLine">#B4D8D8</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelAccent">#006477</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelOnAccent">#FFFFFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelTint">#C7E8E8</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelSecondary">#DFF3F1</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelHover">#004C64</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarning">#824000</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarningTint">#FFEBD1</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelError">#9D2443</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelErrorTint">#FFE4EA</SolidColorBrush>
+                    <Color x:Key="SkyStart">#123249</Color>
+                    <Color x:Key="SkyMiddle">#24586A</Color>
+                    <Color x:Key="SkyEnd">#7FC8CF</Color>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="{x:Static local:PanelTheme.Sakura}">
+                    <SolidColorBrush x:Key="PanelPaper">#FFF5F6</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelInk">#422638</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelMuted">#715065</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelLine">#E9CDD7</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelAccent">#973653</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelOnAccent">#FFFFFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelTint">#F3D9E5</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelSecondary">#FAE8EE</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelHover">#7D2945</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarning">#824100</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarningTint">#FFEBD1</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelError">#A1253D</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelErrorTint">#FFE6E9</SolidColorBrush>
+                    <Color x:Key="SkyStart">#492438</Color>
+                    <Color x:Key="SkyMiddle">#734057</Color>
+                    <Color x:Key="SkyEnd">#EAB3BE</Color>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="{x:Static local:PanelTheme.Dunes}">
+                    <SolidColorBrush x:Key="PanelPaper">#FFF4E4</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelInk">#452C26</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelMuted">#704D3F</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelLine">#E6CBB3</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelAccent">#953C27</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelOnAccent">#FFFFFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelTint">#F4D8BB</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelSecondary">#FBE9D3</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelHover">#7B2C1E</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarning">#753B00</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarningTint">#FFDF9F</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelError">#A12539</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelErrorTint">#FFE0DB</SolidColorBrush>
+                    <Color x:Key="SkyStart">#552F30</Color>
+                    <Color x:Key="SkyMiddle">#804639</Color>
+                    <Color x:Key="SkyEnd">#EFB875</Color>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="{x:Static local:PanelTheme.Cosmos}">
+                    <SolidColorBrush x:Key="PanelPaper">#1B142D</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelInk">#FAEEFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelMuted">#C4B4DA</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelLine">#453556</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelAccent">#E6BAFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelOnAccent">#29163E</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelTint">#402D56</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelSecondary">#2C2042</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelHover">#F2D6FF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarning">#FFDC9D</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarningTint">#51392E</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelError">#FFC1D9</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelErrorTint">#552843</SolidColorBrush>
+                    <Color x:Key="SkyStart">#191431</Color>
+                    <Color x:Key="SkyMiddle">#322456</Color>
+                    <Color x:Key="SkyEnd">#533778</Color>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="{x:Static local:PanelTheme.City}">
+                    <SolidColorBrush x:Key="PanelPaper">#17202B</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelInk">#FBF4E8</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelMuted">#BBBFD1</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelLine">#3F495B</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelAccent">#FFCA83</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelOnAccent">#332211</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelTint">#384052</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelSecondary">#252E3D</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelHover">#FFDBA6</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarning">#FFD28E</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarningTint">#4D3621</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelError">#FFBFC3</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelErrorTint">#4C2B3D</SolidColorBrush>
+                    <Color x:Key="SkyStart">#111C2C</Color>
+                    <Color x:Key="SkyMiddle">#2B4159</Color>
+                    <Color x:Key="SkyEnd">#536781</Color>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="{x:Static local:PanelTheme.Rain}">
+                    <SolidColorBrush x:Key="PanelPaper">#111F2D</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelInk">#ECF6FF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelMuted">#B9CDDC</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelLine">#405B75</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelAccent">#FFDA82</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelOnAccent">#2E250F</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelTint">#2D4861</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelSecondary">#203449</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelHover">#FFE6AC</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarning">#FFD898</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarningTint">#48382B</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelError">#FFC1CF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelErrorTint">#4A2A43</SolidColorBrush>
+                    <Color x:Key="SkyStart">#183047</Color>
+                    <Color x:Key="SkyMiddle">#25445D</Color>
+                    <Color x:Key="SkyEnd">#5C839A</Color>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="{x:Static local:PanelTheme.Koi}">
+                    <SolidColorBrush x:Key="PanelPaper">#F1F9F1</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelInk">#142F2D</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelMuted">#395C52</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelLine">#AFCFC0</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelAccent">#9F3526</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelOnAccent">#FFFFFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelTint">#CDE9DA</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelSecondary">#E1F3E9</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelHover">#822A1D</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarning">#754000</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarningTint">#FFE8B5</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelError">#961839</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelErrorTint">#FFE4E4</SolidColorBrush>
+                    <Color x:Key="SkyStart">#143D44</Color>
+                    <Color x:Key="SkyMiddle">#236564</Color>
+                    <Color x:Key="SkyEnd">#5CA892</Color>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="{x:Static local:PanelTheme.Vinyl}">
+                    <SolidColorBrush x:Key="PanelPaper">#21131E</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelInk">#FFF1ED</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelMuted">#DDB9C5</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelLine">#65384B</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelAccent">#FF9D93</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelOnAccent">#391521</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelTint">#52273D</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelSecondary">#3C2031</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelHover">#FFB8AD</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarning">#FFD796</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarningTint">#523422</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelError">#FFC5D1</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelErrorTint">#5C2138</SolidColorBrush>
+                    <Color x:Key="SkyStart">#291628</Color>
+                    <Color x:Key="SkyMiddle">#522138</Color>
+                    <Color x:Key="SkyEnd">#9B4150</Color>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="{x:Static local:PanelTheme.Rail}">
+                    <SolidColorBrush x:Key="PanelPaper">#0F2429</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelInk">#FAF4E9</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelMuted">#B9CDD0</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelLine">#45636B</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelAccent">#FFB57E</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelOnAccent">#371C0A</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelTint">#2F4952</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelSecondary">#1E363F</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelHover">#FFD2A9</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarning">#FFD894</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarningTint">#4C3626</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelError">#FFC1B8</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelErrorTint">#5D2832</SolidColorBrush>
+                    <Color x:Key="SkyStart">#122D37</Color>
+                    <Color x:Key="SkyMiddle">#344459</Color>
+                    <Color x:Key="SkyEnd">#D48252</Color>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="{x:Static local:PanelTheme.Balloon}">
+                    <SolidColorBrush x:Key="PanelPaper">#F1F7FF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelInk">#142A4B</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelMuted">#425974</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelLine">#ADC8E3</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelAccent">#154F98</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelOnAccent">#FFFFFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelTint">#CFE5FB</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelSecondary">#E0EEFD</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelHover">#113E79</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarning">#793B06</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarningTint">#FFE6BE</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelError">#98213A</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelErrorTint">#FFDDE4</SolidColorBrush>
+                    <Color x:Key="SkyStart">#1D467B</Color>
+                    <Color x:Key="SkyMiddle">#387BB3</Color>
+                    <Color x:Key="SkyEnd">#8ECFEB</Color>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="{x:Static local:PanelTheme.Ink}">
+                    <SolidColorBrush x:Key="PanelPaper">#F8F5EC</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelInk">#252729</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelMuted">#535552</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelLine">#CECAB9</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelAccent">#8D2E2D</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelOnAccent">#FFFFFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelTint">#E3DECE</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelSecondary">#EFEADC</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelHover">#6C2525</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarning">#6B380F</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelWarningTint">#FDE6CA</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelError">#851A35</SolidColorBrush>
+                    <SolidColorBrush x:Key="PanelErrorTint">#FFE2DF</SolidColorBrush>
+                    <Color x:Key="SkyStart">#3B3D45</Color>
+                    <Color x:Key="SkyMiddle">#727679</Color>
+                    <Color x:Key="SkyEnd">#DFD6BF</Color>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </Styles.Resources>
+
+    <Style Selector="Window.motion Button.panel /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Transitions">
+            <Transitions>
+                <BrushTransition Property="Background" Duration="0:0:0.14" Easing="CubicEaseOut" />
+                <BrushTransition Property="Foreground" Duration="0:0:0.14" Easing="CubicEaseOut" />
+                <DoubleTransition Property="Opacity" Duration="0:0:0.12" Easing="CubicEaseOut" />
+            </Transitions>
+        </Setter>
+    </Style>
+    <Style Selector="Window.motion Button.panel:pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Opacity" Value="0.76" />
+    </Style>
+    <Style Selector="Window.still ToggleSwitch">
+        <Setter Property="KnobTransitions" Value="{x:Null}" />
+    </Style>
+    <Style Selector="Window.still Button">
+        <Setter Property="Transitions" Value="{x:Null}" />
+    </Style>
+    <Style Selector="Window.motion ToggleSwitch /template/ Border#SwitchKnobBounds">
+        <Setter Property="Transitions">
+            <Transitions>
+                <BrushTransition Property="Background" Duration="0:0:0.16" Easing="CubicEaseOut" />
+            </Transitions>
+        </Setter>
+    </Style>
+    <Style Selector="Button.panel">
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="MinHeight" Value="44" />
+        <Setter Property="Padding" Value="7,8" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Background" Value="{DynamicResource PanelSecondary}" />
+        <Setter Property="Foreground" Value="{DynamicResource PanelInk}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.panel:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource PanelTint}" />
+        <Setter Property="Foreground" Value="{DynamicResource PanelInk}" />
+    </Style>
+    <Style Selector="Button.panel:not(.quiet):not(.primary):not(.mode):not(.swatch):not(.profile-run)">
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="6,7" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PanelLine}" />
+    </Style>
+    <Style Selector="Button.panel:not(.quiet):not(.primary):not(.mode):pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="BorderBrush" Value="{DynamicResource PanelMuted}" />
+    </Style>
+    <Style Selector="Button.panel:pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource PanelTint}" />
+        <Setter Property="Foreground" Value="{DynamicResource PanelAccent}" />
+    </Style>
+    <Style Selector="Button.panel.primary">
+        <Setter Property="Background" Value="{DynamicResource PanelAccent}" />
+        <Setter Property="Foreground" Value="{DynamicResource PanelOnAccent}" />
+    </Style>
+    <Style Selector="Button.panel.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.panel.primary:pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource PanelHover}" />
+        <Setter Property="Foreground" Value="{DynamicResource PanelOnAccent}" />
+    </Style>
+    <Style Selector="Button.panel.quiet">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource PanelAccent}" />
+    </Style>
+
+
+    <Style Selector="TextBox.panel-input">
+        <Setter Property="CornerRadius" Value="9" />
+        <Setter Property="MinHeight" Value="44" />
+    </Style>
+    <Style Selector="TextBox.panel-input /template/ Border#PART_BorderElement">
+        <Setter Property="Background" Value="{DynamicResource PanelPaper}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PanelMuted}" />
+    </Style>
+    <Style Selector="TextBox.panel-input:focus /template/ Border#PART_BorderElement">
+        <Setter Property="BorderBrush" Value="{DynamicResource PanelAccent}" />
+    </Style>
+    <Style Selector="TextBox.panel-input.invalid /template/ Border#PART_BorderElement">
+        <Setter Property="BorderBrush" Value="{DynamicResource PanelError}" />
+    </Style>
+</Styles>

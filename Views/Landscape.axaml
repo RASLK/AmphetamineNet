@@ -1,0 +1,14 @@
+<Canvas xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:AmphetamineNet.Views"
+        x:Class="AmphetamineNet.Views.Landscape" x:ClassModifier="internal"
+        Width="210" Height="148" ClipToBounds="True" IsHitTestVisible="False">
+    <Canvas.Background>
+        <LinearGradientBrush StartPoint="0%,50%" EndPoint="100%,70%">
+            <GradientStop Color="{DynamicResource SkyMiddle}" Offset="0" />
+            <GradientStop Color="{DynamicResource SkyEnd}" Offset="1" />
+        </LinearGradientBrush>
+    </Canvas.Background>
+    <local:OriginalLandscape x:Name="OriginalArt" Width="210" Height="148" />
+    <local:ThemeLandscape x:Name="ThemeArt" Width="210" Height="148" IsVisible="False" />
+</Canvas>

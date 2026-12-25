@@ -1,0 +1,543 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:local="using:AmphetamineNet.Views"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="AmphetamineNet.Views.SessionPanel" x:ClassModifier="internal"
+        Title="AmphetamineNet" Width="408" MaxHeight="660" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterScreen"
+        Foreground="{DynamicResource PanelInk}">
+    <Window.Styles>
+        <StyleInclude Source="SessionPanelStyles.axaml" />
+        <!-- A flyout sets a local transparent background which must survive theme changes. -->
+        <Style Selector="Window">
+            <Setter Property="Background" Value="{DynamicResource PanelPaper}" />
+        </Style>
+        <Style Selector="Path.icon">
+            <Setter Property="Width" Value="18" />
+            <Setter Property="Height" Value="18" />
+            <Setter Property="Stretch" Value="Uniform" />
+            <Setter Property="Stroke" Value="{DynamicResource PanelMuted}" />
+            <Setter Property="StrokeThickness" Value="1.6" />
+            <Setter Property="StrokeLineCap" Value="Round" />
+            <Setter Property="StrokeJoin" Value="Round" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Border.divider">
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Background" Value="{DynamicResource PanelLine}" />
+        </Style>
+        <Style Selector="TextBlock.hint">
+            <Setter Property="Foreground" Value="{DynamicResource PanelMuted}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="Border.warning">
+            <Setter Property="Background" Value="{DynamicResource PanelWarningTint}" />
+        </Style>
+        <Style Selector="TextBlock.warning">
+            <Setter Property="Foreground" Value="{DynamicResource PanelWarning}" />
+        </Style>
+        <Style Selector="Border.error">
+            <Setter Property="Background" Value="{DynamicResource PanelErrorTint}" />
+        </Style>
+        <Style Selector="TextBlock.error">
+            <Setter Property="Foreground" Value="{DynamicResource PanelError}" />
+        </Style>
+        <Style Selector="ToggleSwitch:checked:not(:disabled) /template/ Border#SwitchKnobBounds">
+            <Setter Property="Background" Value="{DynamicResource PanelAccent}" />
+        </Style>
+        <Style Selector="ToggleSwitch:checked:not(:disabled) /template/ Ellipse#SwitchKnobOn">
+            <Setter Property="Fill" Value="{DynamicResource PanelOnAccent}" />
+        </Style>
+        <Style Selector="ToggleSwitch:not(:checked):not(:disabled) /template/ Border#SwitchKnobBounds">
+            <Setter Property="BorderBrush" Value="{DynamicResource PanelMuted}" />
+            <Setter Property="Background" Value="{DynamicResource PanelSecondary}" />
+        </Style>
+        <Style Selector="ToggleSwitch:not(:checked):not(:disabled) /template/ Ellipse#SwitchKnobOff">
+            <Setter Property="Fill" Value="{DynamicResource PanelMuted}" />
+        </Style>
+        <Style Selector="ToggleSwitch">
+            <Setter Property="MinHeight" Value="44" />
+        </Style>
+        <Style Selector="Button.swatch">
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+            <Setter Property="Padding" Value="4,4,4,7" />
+            <Setter Property="BorderThickness" Value="2" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector="Button.swatch.selected">
+            <Setter Property="BorderBrush" Value="{DynamicResource PanelAccent}" />
+        </Style>
+        <Style Selector="Button.swatch.selected:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.swatch.selected:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderBrush" Value="{DynamicResource PanelAccent}" />
+        </Style>
+        <!-- The line follows the tile through page transitions. The check still marks the applied theme. -->
+        <Style Selector="Button.swatch:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderBrush" Value="{DynamicResource PanelInk}" />
+            <Setter Property="Background" Value="{DynamicResource PanelTint}" />
+        </Style>
+        <Style Selector="Border.selection-mark">
+            <Setter Property="IsVisible" Value="False" />
+            <Setter Property="Width" Value="14" />
+            <Setter Property="Height" Value="14" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="Background" Value="{DynamicResource PanelAccent}" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.swatch.selected Border.selection-mark">
+            <Setter Property="IsVisible" Value="True" />
+        </Style>
+        <Style Selector="Border.selection-mark Path">
+            <Setter Property="Width" Value="8" />
+            <Setter Property="Height" Value="6" />
+            <Setter Property="Stretch" Value="Uniform" />
+            <Setter Property="Stroke" Value="{DynamicResource PanelOnAccent}" />
+            <Setter Property="StrokeThickness" Value="1.5" />
+            <Setter Property="StrokeLineCap" Value="Round" />
+            <Setter Property="StrokeJoin" Value="Round" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.theme-page">
+            <Setter Property="Width" Value="38" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+        <Style Selector="Button.theme-page Path">
+            <Setter Property="Stroke" Value="{DynamicResource PanelAccent}" />
+        </Style>
+        <Style Selector="Button.theme-page:disabled Path">
+            <Setter Property="Stroke" Value="{DynamicResource PanelMuted}" />
+            <Setter Property="Opacity" Value="0.45" />
+        </Style>
+        <Style Selector="Button.theme-page:disabled /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+        </Style>
+        <Style Selector="Button#Expand">
+            <Setter Property="Background" Value="#22FFFFFF" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="9" />
+        </Style>
+        <Style Selector="Button#Expand:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#44FFFFFF" />
+        </Style>
+        <Style Selector="Button#Expand:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#55FFFFFF" />
+        </Style>
+        <Style Selector="Button.mode">
+            <Setter Property="Padding" Value="2,7" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{DynamicResource PanelMuted}" />
+        </Style>
+        <Style Selector="Button.mode.current">
+            <Setter Property="Background" Value="{DynamicResource PanelAccent}" />
+            <Setter Property="Foreground" Value="{DynamicResource PanelOnAccent}" />
+        </Style>
+        <Style Selector="Button.mode.current Path.icon">
+            <Setter Property="Stroke" Value="{DynamicResource PanelOnAccent}" />
+        </Style>
+        <Style Selector="Window.motion Button.mode Path.icon">
+            <Setter Property="RenderTransform" Value="translateY(0px) scale(1)" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.18" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Window.motion Button.mode:pointerover Path.icon">
+            <Setter Property="RenderTransform" Value="translateY(-1px) scale(1.1)" />
+        </Style>
+        <Style Selector="Button.mode.current:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.mode.current:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource PanelHover}" />
+            <Setter Property="Foreground" Value="{DynamicResource PanelOnAccent}" />
+        </Style>
+        <!-- Avoid fading the foreground through the same luminance as the selected background. -->
+        <Style Selector="Window.motion Button.mode /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Transitions" Value="{x:Null}" />
+        </Style>
+        <Style Selector="Grid.option">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Border.row-fill">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="CornerRadius" Value="11" />
+        </Style>
+        <Style Selector="Window.motion Border.row-fill">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.16" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Grid.option:pointerover Border.row-fill, Grid.option:focus-within Border.row-fill">
+            <Setter Property="Background" Value="{DynamicResource PanelTint}" />
+        </Style>
+        <Style Selector="Grid.option.on TextBlock.option-title">
+            <Setter Property="Foreground" Value="{DynamicResource PanelAccent}" />
+        </Style>
+        <Style Selector="Window.glass Button.panel:not(.quiet):not(.primary):not(.mode):not(.swatch)">
+            <Setter Property="CornerRadius" Value="19" />
+            <Setter Property="BorderBrush" Value="#DCFFFFFF" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="6,7" />
+        </Style>
+        <Style Selector="Window.glass Button.primary">
+            <Setter Property="CornerRadius" Value="18" />
+        </Style>
+        <Style Selector="Window.glass Border#ModeBar">
+            <Setter Property="CornerRadius" Value="18" />
+        </Style>
+        <Style Selector="Button.mode TextBlock">
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="TextAlignment" Value="Center" />
+        </Style>
+        <Style Selector="ListBox#ProcessList ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource PanelInk}"/>
+        </Style>
+        <Style Selector="ListBox#ProcessList ListBoxItem:pointerover:not(:selected) /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource PanelSecondary}"/>
+        </Style>
+        <Style Selector="ListBox#ProcessList ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource PanelTint}"/>
+            <Setter Property="Foreground" Value="{DynamicResource PanelAccent}"/>
+        </Style>
+        <Style Selector="ComboBox#LanguagePicker">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="{DynamicResource PanelMuted}" />
+            <Setter Property="FontSize" Value="13" />
+        </Style>
+    </Window.Styles>
+
+    <Grid x:Name="FlyoutRoot">
+    <Border x:Name="Shell" Background="{DynamicResource PanelPaper}" ClipToBounds="True">
+    <Grid x:Name="SceneRoot" ClipToBounds="True">
+    <local:PanelSurround x:Name="Surround" IsHitTestVisible="False" />
+    <local:PanelAir x:Name="Air" IsHitTestVisible="False" />
+    <ScrollViewer x:Name="Surface" Background="Transparent" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+        <StackPanel x:Name="Contents">
+            <Grid x:Name="Header" MinHeight="148" ClipToBounds="True">
+                <Grid.Background>
+                    <LinearGradientBrush StartPoint="0%,50%" EndPoint="100%,70%">
+                        <GradientStop Color="{DynamicResource SkyStart}" Offset="0" />
+                        <GradientStop Color="{DynamicResource SkyMiddle}" Offset="0.57" />
+                        <GradientStop Color="{DynamicResource SkyEnd}" Offset="1" />
+                    </LinearGradientBrush>
+                </Grid.Background>
+                <!-- Decorative landscape. Status and countdown are independent text controls. -->
+                <Viewbox x:Name="HeaderArt" Height="148" HorizontalAlignment="Right" VerticalAlignment="Bottom" IsHitTestVisible="False">
+                    <Grid Width="210" Height="148">
+                        <Canvas x:Name="Sky">
+                            <Canvas.OpacityMask>
+                                <LinearGradientBrush StartPoint="0%,50%" EndPoint="100%,50%">
+                                    <GradientStop Color="Transparent" Offset="0" />
+                                    <GradientStop Color="#66FFFFFF" Offset="0.24" />
+                                    <GradientStop Color="White" Offset="0.38" />
+                                </LinearGradientBrush>
+                            </Canvas.OpacityMask>
+                            <local:Landscape x:Name="Terrain" />
+                        </Canvas>
+                        <local:WinterScene x:Name="Winter" IsVisible="False" OpacityMask="{Binding #Sky.OpacityMask}" ClipToBounds="True" />
+                    </Grid>
+                </Viewbox>
+                <local:PanelSurround HeaderEdge="True" x:Name="Rim" IsHitTestVisible="False" Height="26" VerticalAlignment="Bottom"/>
+                <!-- Keep the bright moving edge and the landscape out of the text column. -->
+                <Border IsHitTestVisible="False">
+                    <Border.Background>
+                        <SolidColorBrush Color="{DynamicResource SkyStart}" />
+                    </Border.Background>
+                    <Border.OpacityMask>
+                        <LinearGradientBrush StartPoint="0%,50%" EndPoint="100%,50%">
+                            <GradientStop Color="#B8FFFFFF" Offset="0" />
+                            <GradientStop Color="#BCFFFFFF" Offset="0.53" />
+                            <GradientStop Color="#CBFFFFFF" Offset="0.65" />
+                            <GradientStop Color="#86FFFFFF" Offset="0.749" />
+                            <GradientStop Color="#21FFFFFF" Offset="0.84" />
+                            <GradientStop Color="Transparent" Offset="0.94" />
+                        </LinearGradientBrush>
+                    </Border.OpacityMask>
+                </Border>
+                <StackPanel x:Name="HeaderText" Margin="22,14,136,14" Spacing="4" VerticalAlignment="Center">
+                    <Grid ColumnDefinitions="Auto,*,Auto" MinHeight="24" HorizontalAlignment="Left">
+                        <Grid x:Name="ProgressBadge" Width="15" Height="15" Margin="0,0,7,0" VerticalAlignment="Center">
+                            <Ellipse Stroke="#5BFFFFFF" StrokeThickness="2.25" />
+                            <Arc x:Name="ProgressRing" StartAngle="-90" Stroke="White" StrokeThickness="2.25" StrokeLineCap="Round" />
+                        </Grid>
+                        <Image x:Name="TrayPreview" Grid.Column="2" Width="46" Height="24" Margin="7,0,0,0" VerticalAlignment="Center" />
+                        <TextBlock x:Name="SessionStatus" Grid.Column="1" FontSize="13" FontWeight="SemiBold"
+                                   Foreground="#F6F8FF" TextWrapping="Wrap" VerticalAlignment="Center"
+                                   AutomationProperties.LiveSetting="Polite" />
+                    </Grid>
+                    <TextBlock x:Name="SessionHeading" FontWeight="SemiBold" Foreground="White" FontFeatures="tnum" TextWrapping="Wrap"
+                               AutomationProperties.HeadingLevel="1" />
+                    <TextBlock x:Name="SessionDetail" FontSize="13" Foreground="#F6F8FF" TextWrapping="Wrap" />
+                </StackPanel>
+                <Button x:Name="Expand" HorizontalAlignment="Right" VerticalAlignment="Top"
+                        Width="40" Height="40" Padding="11" Margin="9" IsVisible="False">
+                    <Path Classes="icon" Stroke="White" Data="M1 7 V1 H7 M11 1 H17 V7 M17 11 V17 H11 M7 17 H1 V11" />
+                </Button>
+            </Grid>
+
+            <StackPanel x:Name="PanelBody" Margin="20,16,20,10" Spacing="12">
+                <Border x:Name="SessionNotice" CornerRadius="10" Padding="12,10" IsVisible="False">
+                    <TextBlock x:Name="SessionError" FontSize="13" TextWrapping="Wrap" AutomationProperties.LiveSetting="Assertive" />
+                </Border>
+                <Border x:Name="ModeBar" Background="{DynamicResource PanelSecondary}" CornerRadius="13" Padding="3">
+                    <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="2">
+                        <Button x:Name="DurationMode" Classes="panel mode current">
+                            <StackPanel Spacing="5">
+                                <Path Classes="icon" Data="M9 3 A7 7 0 1 1 8.999,3 M9 6 V10 L12 12 M7 0 H11 M14 4 L16 2" />
+                                <TextBlock x:Name="DurationTitle"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="DeadlineMode" Classes="panel mode" Grid.Column="1">
+                            <StackPanel Spacing="5">
+                                <Path Classes="icon" Data="M9 1 A8 8 0 1 1 8.999,1 M9 4 V9 L13 11"/>
+                                <TextBlock x:Name="DeadlineTitle"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="ProcessMode" Classes="panel mode" Grid.Column="2">
+                            <StackPanel Spacing="5">
+                                <Path Classes="icon" Data="M1 2 H17 V16 H1 Z M1 6 H17 M4 10 L6 12 4 14 M9 14 H13"/>
+                                <TextBlock x:Name="ProcessTitle"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="ProfilesMode" Classes="panel mode" Grid.Column="3">
+                            <StackPanel Spacing="5">
+                                <Path Classes="icon" Data="M2 1 H7 V7 H2 Z M11 1 H16 V7 H11 Z M2 11 H7 V17 H2 Z M11 11 H16 V17 H11 Z"/>
+                                <TextBlock x:Name="ProfilesTitle"/>
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                </Border>
+                <StackPanel x:Name="TimeEditor" IsVisible="False" Spacing="8">
+                    <Grid x:Name="DayChoice" ColumnDefinitions="*,*" ColumnSpacing="8">
+                        <Button x:Name="Today" Classes="panel" />
+                        <Button x:Name="Tomorrow" Grid.Column="1" Classes="panel" />
+                    </Grid>
+                    <Label x:Name="TimePrompt" Padding="0" FontWeight="Medium" />
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                        <TextBox Classes="panel-input" x:Name="TimeInput" FontSize="20" FontWeight="SemiBold"
+                                 TextAlignment="Center" FlowDirection="LeftToRight" />
+                        <Button x:Name="StartTime" Grid.Column="1" Classes="panel primary"/>
+                    </Grid>
+                    <TextBlock x:Name="TimeError" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource PanelError}"
+                               AutomationProperties.LiveSetting="Assertive" IsVisible="False"/>
+                </StackPanel>
+                <StackPanel x:Name="ProcessPage" IsVisible="False" Spacing="8">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBox x:Name="ProcessSearch" Classes="panel-input"/>
+                        <Button x:Name="RefreshProcesses" Classes="panel" Grid.Column="1" Width="44">
+                            <Path Classes="icon" Data="M16 7 A7 7 0 1 0 15.5 12 M16 2 V7 H11"/>
+                        </Button>
+                    </Grid>
+                    <TextBlock x:Name="ProcessMessage" Classes="hint" AutomationProperties.LiveSetting="Polite" />
+                    <ListBox x:Name="ProcessList" Height="108" Background="Transparent" Padding="0" BorderThickness="0" />
+                    <Button x:Name="StartProcess" Classes="panel primary"/>
+                </StackPanel>
+                <ContentControl x:Name="ProfileHost" IsVisible="False" HorizontalContentAlignment="Stretch" />
+                <StackPanel x:Name="QuickActions" Spacing="6">
+                    <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="7">
+                        <Button x:Name="Start15" Classes="panel" />
+                        <Button x:Name="Start30" Grid.Column="1" Classes="panel" />
+                        <Button x:Name="Start60" Grid.Column="2" Classes="panel" />
+                        <Button x:Name="StartIndefinite" Grid.Column="3" Classes="panel">
+                            <Path Classes="icon" Width="23" Height="14" Stroke="{DynamicResource PanelInk}" StrokeThickness="2"
+                                  Data="M 11,7 C 15,0 21,0 21,7 C 21,14 15,14 11,7 C 7,0 1,0 1,7 C 1,14 7,14 11,7 Z" />
+                        </Button>
+                    </Grid>
+                    <Grid x:Name="MoreDurations" ColumnDefinitions="*,*,*,*" ColumnSpacing="7" IsVisible="False">
+                        <Button x:Name="Start5" Classes="panel" />
+                        <Button x:Name="Start120" Grid.Column="1" Classes="panel" />
+                        <Button x:Name="Start300" Grid.Column="2" Classes="panel" />
+                        <Button x:Name="Start480" Grid.Column="3" Classes="panel" />
+                    </Grid>
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4">
+                        <Button x:Name="StartRecent" Classes="panel" IsVisible="False" MaxWidth="109" />
+                        <Button x:Name="CustomDuration" Grid.Column="1" Classes="panel quiet" HorizontalAlignment="Left">
+                            <TextBlock x:Name="CustomDurationText" TextWrapping="Wrap" TextAlignment="Center" />
+                        </Button>
+                        <Button x:Name="More" Grid.Column="2" Classes="panel quiet" MaxWidth="112">
+                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                <TextBlock x:Name="MoreText" VerticalAlignment="Center" />
+                                <Path x:Name="Chevron" Classes="icon" Stroke="{DynamicResource PanelAccent}"
+                                      Width="10" Height="7" Data="M1 1 L6 6 L11 1" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                </StackPanel>
+
+                <StackPanel x:Name="SessionActions" Spacing="8">
+                    <Grid x:Name="ActiveActions" ColumnDefinitions="*,Auto,Auto">
+                        <UniformGrid Rows="1" ColumnSpacing="8">
+                            <Button x:Name="ExtendSession" Classes="panel primary">
+                                <TextBlock x:Name="ExtendText" TextWrapping="Wrap" TextAlignment="Center" />
+                            </Button>
+                            <Button x:Name="StopSession" Classes="panel">
+                                <TextBlock x:Name="StopText" TextWrapping="Wrap" TextAlignment="Center" />
+                            </Button>
+                        </UniformGrid>
+                        <Button x:Name="SwitchDuration" Grid.Column="1" Width="84" Classes="panel" Margin="8,0,0,0">
+                            <Grid>
+                                <Path x:Name="SwitchInfinity" Classes="icon" Width="23" Height="14"
+                                      Stroke="{DynamicResource PanelInk}" StrokeThickness="2"
+                                      Data="M 11,7 C 15,0 21,0 21,7 C 21,14 15,14 11,7 C 7,0 1,0 1,7 C 1,14 7,14 11,7 Z" />
+                                <TextBlock x:Name="SwitchDurationText" TextWrapping="Wrap" TextAlignment="Center" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="RestartTimer" Grid.Column="2" Width="44" Classes="panel" Margin="8,0,0,0">
+                            <Path Classes="icon" Data="M2 7 A7 7 0 1 1 2.5 13 M2 2 V7 H7 M9 5 V10 L12 12" />
+                        </Button>
+                    </Grid>
+                    <UniformGrid Rows="1" ColumnSpacing="8" x:Name="RetryActions">
+                        <Button x:Name="RetrySession" Classes="panel primary">
+                            <TextBlock x:Name="RetryText" TextWrapping="Wrap" TextAlignment="Center" />
+                        </Button>
+                        <Button x:Name="KeepApplied" Classes="panel">
+                            <TextBlock x:Name="KeepAppliedText" TextWrapping="Wrap" TextAlignment="Center" />
+                        </Button>
+                    </UniformGrid>
+                    <Button x:Name="CancelSession" Classes="panel primary">
+                        <TextBlock x:Name="CancelText" TextWrapping="Wrap" TextAlignment="Center" />
+                    </Button>
+                </StackPanel>
+
+                <StackPanel x:Name="Options" Spacing="5">
+                    <Border Classes="divider" Margin="0,0,0,4" />
+                    <Grid x:Name="SystemRow" ColumnDefinitions="44,*,Auto" ColumnSpacing="9" MinHeight="32">
+                        <Path Classes="icon" Data="M 2,3 L 16,3 L 16,13 L 2,13 Z M 0,16 L 18,16" />
+                        <TextBlock x:Name="SystemLabel" Grid.Column="1" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        <TextBlock x:Name="SystemStatus" Grid.Column="2" TextWrapping="Wrap" MaxWidth="120"
+                                   Foreground="{DynamicResource PanelAccent}" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" />
+                    </Grid>
+                    <Grid x:Name="DisplayRow" Classes="option" ColumnDefinitions="44,*,Auto" ColumnSpacing="9" MinHeight="55">
+                        <Border Classes="row-fill" Grid.ColumnSpan="3" Margin="-5,0" IsHitTestVisible="False" />
+                        <local:OptionArt x:Name="DisplayArt" Width="44" Height="40" IsHitTestVisible="False" />
+                        <Label x:Name="DisplayLabel" Grid.Column="1" Padding="0" VerticalAlignment="Center">
+                            <StackPanel Spacing="3">
+                                <TextBlock x:Name="DisplayText" Classes="option-title" FontWeight="Medium" TextWrapping="Wrap" />
+                                <TextBlock x:Name="DisplayHint" Classes="hint" />
+                                <TextBlock x:Name="DisplayWarning" Classes="warning" FontSize="12" TextWrapping="Wrap" IsVisible="False" />
+                            </StackPanel>
+                        </Label>
+                        <ToggleSwitch x:Name="DisplaySwitch" Grid.Column="2" OnContent="" OffContent="" />
+                    </Grid>
+                    <Grid x:Name="LidRow" Classes="option" ColumnDefinitions="44,*,Auto" ColumnSpacing="9" MinHeight="55" IsVisible="False">
+                        <Border Classes="row-fill" Grid.ColumnSpan="3" Margin="-5,0" IsHitTestVisible="False" />
+                        <local:OptionArt x:Name="LidArt" Width="44" Height="40" IsHitTestVisible="False" />
+                        <Label x:Name="LidLabel" Grid.Column="1" Padding="0" VerticalAlignment="Center">
+                            <StackPanel Spacing="3">
+                                <TextBlock x:Name="LidText" Classes="option-title" FontWeight="Medium" TextWrapping="Wrap" />
+                                <TextBlock x:Name="LidHint" Classes="hint" />
+                                <TextBlock x:Name="LidWarning" Classes="warning" FontSize="12" TextWrapping="Wrap" IsVisible="False" />
+                            </StackPanel>
+                        </Label>
+                        <ToggleSwitch x:Name="LidSwitch" Grid.Column="2" OnContent="" OffContent="" />
+                    </Grid>
+                    <Grid x:Name="PowerRow" Classes="option" ColumnDefinitions="44,*,Auto" ColumnSpacing="9" MinHeight="52">
+                        <Border Classes="row-fill" Grid.ColumnSpan="3" Margin="-5,0" IsHitTestVisible="False" />
+                        <local:OptionArt x:Name="PowerArt" Width="44" Height="40" IsHitTestVisible="False" />
+                        <Label x:Name="PowerLabel" Grid.Column="1" Padding="0" VerticalAlignment="Center">
+                            <StackPanel Spacing="3">
+                                <TextBlock x:Name="PowerText" Classes="option-title" FontWeight="Medium" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="PowerHint" Classes="hint"/>
+                            </StackPanel>
+                        </Label>
+                        <ToggleSwitch x:Name="PowerSwitch" Grid.Column="2" OnContent="" OffContent="" />
+                    </Grid>
+                </StackPanel>
+
+                <Button x:Name="Compact" Classes="panel quiet" IsVisible="False">
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                        <Path Classes="icon" Width="16" Height="15" Stroke="{DynamicResource PanelAccent}"
+                              Data="M1 1 H19 V16 H1 Z M10 8 H16 V13 H10 Z"/>
+                        <TextBlock x:Name="CompactText" Grid.Column="1" TextWrapping="Wrap" TextAlignment="Center" />
+                    </Grid>
+                </Button>
+                <StackPanel x:Name="AppearancePage" Spacing="8" IsVisible="False">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock x:Name="AppearanceHeading" FontWeight="SemiBold" FontSize="17"
+                                   VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <Button x:Name="AppearanceDone" Grid.Column="1" Classes="panel primary" Padding="14,8" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Height="45">
+                        <Button x:Name="SystemTheme" Padding="5,4" />
+                        <Border x:Name="ThemePager" Grid.Column="1" Background="{DynamicResource PanelSecondary}" CornerRadius="10">
+                            <Grid ColumnDefinitions="Auto,54,Auto">
+                                <Button x:Name="ThemePreviousPage" Classes="panel quiet theme-page" AutomationProperties.AcceleratorKey="Page Up">
+                                    <Path Classes="icon" Width="8" Height="12" Data="M7 1 L2 6 L7 11" />
+                                </Button>
+                                <TextBlock x:Name="ThemePageIndicator" Grid.Column="1"
+                                           TextAlignment="Center" VerticalAlignment="Center"
+                                           FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource PanelMuted}"
+                                           AutomationProperties.LiveSetting="Polite" />
+                                <Button x:Name="ThemeNextPage" Grid.Column="2" Classes="panel quiet theme-page" AutomationProperties.AcceleratorKey="Page Down">
+                                    <Path Classes="icon" Width="8" Height="12" Data="M2 1 L7 6 L2 11" />
+                                </Button>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                    <Grid ClipToBounds="True">
+                        <Grid x:Name="ThemeChoices" ColumnDefinitions="*,*,*" RowDefinitions="76,76" ColumnSpacing="8" RowSpacing="7" />
+                    </Grid>
+                    <Grid x:Name="MotionRow" Classes="option" ColumnDefinitions="*,Auto" ColumnSpacing="12" MinHeight="48">
+                        <Border Classes="row-fill" Grid.ColumnSpan="2" Margin="-5,0" IsHitTestVisible="False" />
+                        <Label x:Name="MotionLabel" Padding="0" VerticalAlignment="Center">
+                            <StackPanel Spacing="3">
+                                <TextBlock x:Name="MotionText" FontWeight="Medium" TextWrapping="Wrap" />
+                                <TextBlock x:Name="MotionHint" Classes="hint" />
+                            </StackPanel>
+                        </Label>
+                        <ToggleSwitch x:Name="MotionSwitch" Grid.Column="1" OnContent="" OffContent="" />
+                    </Grid>
+                    <Grid x:Name="TrayTimerRow" Classes="option" ColumnDefinitions="*,Auto" ColumnSpacing="12" IsVisible="False">
+                        <Border Classes="row-fill" Grid.ColumnSpan="2" Margin="-5,0" IsHitTestVisible="False" />
+                        <Label x:Name="TrayTimerLabel" Padding="0" VerticalAlignment="Center">
+                            <StackPanel Spacing="3">
+                                <TextBlock x:Name="TrayTimerText" FontWeight="Medium" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="TrayTimerHint" Classes="hint"/>
+                            </StackPanel>
+                        </Label>
+                        <ToggleSwitch x:Name="TrayTimerSwitch" Grid.Column="1" OnContent="" OffContent="" />
+                    </Grid>
+                </StackPanel>
+                <StackPanel x:Name="Footer" Spacing="6">
+                    <Border Classes="divider" />
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="3">
+                        <Path Classes="icon" Width="16" Height="16"
+                              Data="M 9,1 A 8,8 0 1 0 9,17 A 8,8 0 1 0 9,1 Z M 1,9 L 17,9 M 9,1 C 4,5 4,13 9,17 M 9,1 C 14,5 14,13 9,17" />
+                        <ComboBox x:Name="LanguagePicker" Grid.Column="1" MaxWidth="170" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                        <Button x:Name="AppearanceButton" Grid.Column="2" Classes="panel quiet" MaxWidth="145">
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                                <Path Classes="icon" Width="16" Height="16" Stroke="{DynamicResource PanelAccent}"
+                                      Data="M 10,1 A 9,9 0 1 0 10,19 C 14,19 10,14 14,13 C 23,13 19,1 10,1 Z M5,10 h0.4 M8,6 h0.4 M13,6 h0.4 M15,9 h0.4"/>
+                                <TextBlock x:Name="AppearanceText" Grid.Column="1" TextWrapping="Wrap" TextAlignment="Center" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="ExitApplication" Grid.Column="3" Classes="panel quiet" MaxWidth="89">
+                            <TextBlock x:Name="ExitText" TextWrapping="Wrap" TextAlignment="Center" Foreground="{DynamicResource PanelInk}" />
+                        </Button>
+                    </Grid>
+                </StackPanel>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+    <Canvas IsHitTestVisible="False">
+        <Image x:Name="OutgoingTheme" IsVisible="False" Stretch="Fill" />
+    </Canvas>
+    </Grid>
+    </Border>
+    <Path x:Name="AnchorTip" Data="M0 10 L8 2 Q10 0 12 2 L20 10 Z" Width="20" Height="10"
+          IsVisible="False" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False">
+        <Path.Fill><SolidColorBrush Color="{DynamicResource SkyMiddle}"/></Path.Fill>
+    </Path>
+    </Grid>
+</Window>

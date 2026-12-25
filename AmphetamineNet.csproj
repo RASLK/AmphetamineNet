@@ -2,6 +2,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
+    <VersionPrefix>1.1.0</VersionPrefix>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -11,19 +12,43 @@
 
   <ItemGroup>
     <AvaloniaResource Include="Assets\**" />
+    <Compile Remove="Tests/**/*.cs" />
+    <InternalsVisibleTo Include="AmphetamineNet.Tests" />
   </ItemGroup>
 
-  <!-- macOS 26 CVDisplayLink fix for Avalonia RenderTimer -->
-  <ItemGroup Condition="Exists('Native/libcvdisplaylink_fix.dylib')">
-    <None Include="Native/libcvdisplaylink_fix.dylib"
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('OSX')) And ('$(RuntimeIdentifier)' == '' Or $(RuntimeIdentifier.StartsWith('osx-')))">
+    <CvDisplayLinkLibrary>$(BaseIntermediateOutputPath)native/$(Configuration)/$(RuntimeIdentifier)/libcvdisplaylink_fix.dylib</CvDisplayLinkLibrary>
+    <MacStatusItemLibrary>$(BaseIntermediateOutputPath)native/$(Configuration)/$(RuntimeIdentifier)/libamphetamine_status_item.dylib</MacStatusItemLibrary>
+    <MacNativeArch Condition="'$(RuntimeIdentifier)' == 'osx-arm64'">-arch arm64</MacNativeArch>
+    <MacNativeArch Condition="'$(RuntimeIdentifier)' == 'osx-x64'">-arch x86_64</MacNativeArch>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(MacStatusItemLibrary)' != ''">
+    <!-- DYLD_INSERT_LIBRARIES requires a file next to the executable before .NET starts. -->
+    <None Include="$(CvDisplayLinkLibrary)"
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest"
-          TargetPath="libcvdisplaylink_fix.dylib" />
+          TargetPath="libcvdisplaylink_fix.dylib"
+          ExcludeFromSingleFile="true" />
+    <None Include="$(MacStatusItemLibrary)"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest"
+          TargetPath="libamphetamine_status_item.dylib" />
   </ItemGroup>
 
   <Target Name="BuildCvDisplayLinkFix" BeforeTargets="BeforeBuild"
-          Condition="$([MSBuild]::IsOSPlatform('OSX')) And !Exists('Native/libcvdisplaylink_fix.dylib')">
-    <Exec Command="clang -dynamiclib -o Native/libcvdisplaylink_fix.dylib Native/cvdisplaylink_fix.c -framework CoreVideo -framework CoreGraphics -install_name @rpath/libcvdisplaylink_fix.dylib"
+          Condition="'$(CvDisplayLinkLibrary)' != ''"
+          Inputs="Native/cvdisplaylink_fix.c;$(MSBuildProjectFullPath)" Outputs="$(CvDisplayLinkLibrary)">
+    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(CvDisplayLinkLibrary)'))" />
+    <Exec Command="clang -dynamiclib -mmacosx-version-min=12.0 $(MacNativeArch) -o &quot;$(CvDisplayLinkLibrary)&quot; Native/cvdisplaylink_fix.c -framework CoreVideo -framework CoreGraphics -install_name @rpath/libcvdisplaylink_fix.dylib"
+          WorkingDirectory="$(MSBuildProjectDirectory)" />
+  </Target>
+
+  <Target Name="BuildMacStatusItem" BeforeTargets="BeforeBuild"
+          Condition="'$(MacStatusItemLibrary)' != ''"
+          Inputs="Native/mac_status_item.m;Native/FoldArtwork.h;$(MSBuildProjectFullPath)" Outputs="$(MacStatusItemLibrary)">
+    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(MacStatusItemLibrary)'))" />
+    <Exec Command="clang -dynamiclib -fobjc-arc -mmacosx-version-min=10.15 $(MacNativeArch) -o &quot;$(MacStatusItemLibrary)&quot; Native/mac_status_item.m -framework AppKit -framework QuartzCore -framework Foundation -install_name @rpath/libamphetamine_status_item.dylib"
           WorkingDirectory="$(MSBuildProjectDirectory)" />
   </Target>
 
@@ -39,5 +64,19 @@
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="SkiaSharp" Version="3.119.4" />
     <PackageReference Include="SkiaSharp.NativeAssets.macOS" Version="3.119.4" />
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.94.1" />
   </ItemGroup>
+
+  <!-- Start the apphost with the CVDisplayLink workaround already loaded. Otherwise dotnet run
+       leaves a second .NET process waiting for the relaunched child until the user quits. -->
+  <Target Name="RunWithMacDisplayLinkFix" AfterTargets="ComputeRunArguments"
+          Condition="'$(MacStatusItemLibrary)' != '' And '$(RunCommand)' == '$(TargetDir)$(AssemblyName)' And
+                     !$(TargetDir.Contains('&quot;')) And !Exists('$(MSBuildProjectDirectory)/Properties/launchSettings.json') And
+                     '$(AMPHETAMINE_NET_CVFIX)' != '1' And '$(DYLD_INSERT_LIBRARIES)' == '' And
+                     Exists('$(TargetDir)libcvdisplaylink_fix.dylib')">
+    <PropertyGroup>
+      <RunArguments>&quot;DYLD_INSERT_LIBRARIES=$(TargetDir)libcvdisplaylink_fix.dylib&quot; &quot;$(RunCommand)&quot; $(RunArguments)</RunArguments>
+      <RunCommand>/usr/bin/env</RunCommand>
+    </PropertyGroup>
+  </Target>
 </Project>

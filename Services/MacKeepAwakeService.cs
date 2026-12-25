@@ -1,591 +1,365 @@
-using System.Runtime.InteropServices;
-using AmphetamineNet.Native;
 using static AmphetamineNet.Native.IoKitNative;
 
 namespace AmphetamineNet.Services;
 
 /// <summary>
-/// Keeps the Mac awake via IOPM assertions and pmset
+/// Maintains macOS power assertions and closed-lid protection for one session at a time.
 /// </summary>
-public sealed class MacKeepAwakeService : IDisposable
+public sealed class MacKeepAwakeService : IKeepAwakeProvider, IAwakeStatusSource
 {
-    /// <summary>
-    /// Synchronization lock for service state
-    /// </summary>
+    private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(30);
     private readonly object _gate = new();
-
-    /// <summary>
-    /// Active IOPM assertion identifiers
-    /// </summary>
-    private readonly List<uint> _assertionIds = [];
-
-    /// <summary>
-    /// IOKit service handle for IOPMrootDomain
-    /// </summary>
-    private uint _rootDomainService;
-
-    /// <summary>
-    /// IOKit connection to IOPMrootDomain
-    /// </summary>
-    private uint _rootDomainConnection;
-
-    /// <summary>
-    /// Timer that re-applies clamshell protection
-    /// </summary>
-    private Timer? _heartbeat;
-
-    /// <summary>
-    /// Timer that stops a timed session
-    /// </summary>
-    private Timer? _sessionTimer;
-
-    /// <summary>
-    /// Whether a keep-awake session is active
-    /// </summary>
-    private bool _active;
-
-    /// <summary>
-    /// Whether closed-lid keep-awake is requested
-    /// </summary>
-    private bool _allowClosedLid = true;
-
-    /// <summary>
-    /// Whether display sleep prevention is requested
-    /// </summary>
-    private bool _preventDisplaySleep;
-
-    /// <summary>
-    /// Whether pmset disablesleep is currently held
-    /// </summary>
-    private bool _pmsetDisableSleepHeld;
-
-    /// <summary>
-    /// Whether the object has been disposed
-    /// </summary>
+    private readonly IMacPowerBackend _power;
+    private readonly TimeProvider _clock;
+    private uint? _idleAssertion;
+    private uint? _systemAssertion;
+    private uint? _displayAssertion;
+    private bool _restoreSleepSetting;
+    private bool _restoreClamshell;
+    private Heartbeat? _heartbeat;
+    private volatile bool _protectionLost;
     private bool _disposed;
 
-    /// <summary>
-    /// UTC end time of a timed session
-    /// </summary>
-    private DateTimeOffset? _sessionEndsAt;
-
-    /// <summary>
-    /// CFString key for AppleClamshellState
-    /// </summary>
-    private static readonly IntPtr KeyAppleClamshellState =
-        CFStringCreateWithCString(IntPtr.Zero, "AppleClamshellState", kCFStringEncodingUTF8);
-
-    /// <summary>
-    /// CFString key for SleepDisabled
-    /// </summary>
-    private static readonly IntPtr KeySleepDisabled =
-        CFStringCreateWithCString(IntPtr.Zero, "SleepDisabled", kCFStringEncodingUTF8);
-
-    /// <summary>
-    /// Whether a keep-awake session is running
-    /// </summary>
-    /// <value>True when assertions are held</value>
-    public bool IsActive
+    public MacKeepAwakeService() : this(new MacPowerBackend(), TimeProvider.System)
     {
-        get { lock (_gate) return _active; }
     }
 
-    /// <summary>
-    /// Whether pmset SleepDisabled is held
-    /// </summary>
-    /// <value>True when Power Protect is active</value>
-    public bool IsPowerProtectActive
+    internal MacKeepAwakeService(IMacPowerBackend power, TimeProvider clock)
     {
-        get { lock (_gate) return _pmsetDisableSleepHeld; }
+        _power = power;
+        _clock = clock;
     }
 
-    /// <summary>
-    /// UTC end time of the timed session
-    /// </summary>
-    /// <value>End timestamp, or null when inactive or indefinite</value>
-    public DateTimeOffset? SessionEndsAt
-    {
-        get { lock (_gate) return _sessionEndsAt; }
-    }
-
-    /// <summary>
-    /// Time left in the timed session
-    /// </summary>
-    /// <value>Remaining duration, or null when inactive or indefinite</value>
-    public TimeSpan? RemainingTime
-    {
-        get
-        {
-            lock (_gate)
-            {
-                if (_sessionEndsAt is not { } ends)
-                    return null;
-                var left = ends - DateTimeOffset.UtcNow;
-                return left < TimeSpan.Zero ? TimeSpan.Zero : left;
-            }
-        }
-    }
-
-    /// <summary>
-    /// Last non-fatal warning message
-    /// </summary>
-    /// <value>Warning text, or null when none</value>
-    public string? LastWarning { get; private set; }
-
-    /// <summary>
-    /// Whether the current OS supports keep-awake
-    /// </summary>
-    /// <value>True on macOS</value>
-    public bool IsSupported => RuntimeInformation.IsOSPlatform(OSPlatform.OSX);
-
-    /// <summary>
-    /// Callback invoked before an admin password prompt
-    /// </summary>
-    /// <value>UI preparation action</value>
+    public bool SupportsClosedLid => _power.IsSupported;
+    public bool IsProtectionLost => _protectionLost;
+    public event EventHandler? ProtectionLost;
     public Action? PrepareForAdminPrompt { get; set; }
-
-    /// <summary>
-    /// Callback invoked after an admin password prompt
-    /// </summary>
-    /// <value>UI cleanup action</value>
     public Action? FinishAdminPrompt { get; set; }
 
-    /// <summary>
-    /// Raised when session activity changes
-    /// </summary>
-    public event EventHandler? StateChanged;
-
-    /// <summary>
-    /// Installs the passwordless pmset sudoers helper if needed
-    /// </summary>
-    public void EnsurePowerProtectInstalled()
+    public AppliedAwakeOptions Apply(AwakeOptions options, CancellationToken cancellationToken)
     {
-        if (!IsSupported)
-            return;
-
-        if (PowerProtect.IsSudoersInstalled())
-            return;
-
-        PrepareForAdminPrompt?.Invoke();
-        try
+        if (!SupportsClosedLid)
         {
-            PowerProtect.Install(prepareUi: null);
-            AppLog.Write("Power Protect installed automatically");
-        }
-        finally
-        {
-            FinishAdminPrompt?.Invoke();
-        }
-    }
-
-    /// <summary>
-    /// Starts a keep-awake session
-    /// </summary>
-    /// <param name="allowClosedLid">Enable closed-lid keep-awake</param>
-    /// <param name="preventDisplaySleep">Prevent display sleep</param>
-    /// <param name="duration">Optional session duration</param>
-    public void Start(bool allowClosedLid, bool preventDisplaySleep, TimeSpan? duration)
-    {
-        if (!IsSupported)
-            throw new PlatformNotSupportedException("AmphetamineNet only works on macOS.");
-
-        if (allowClosedLid)
-        {
-            try
-            {
-                EnsurePowerProtectInstalled();
-            }
-            catch (Exception ex)
-            {
-                LastWarning =
-                    "Failed to install Power Protect. Without it, the closed-lid setting won't work on battery. " +
-                    ex.Message;
-                AppLog.Write($"Power Protect install FAILED: {ex.Message}");
-            }
+            throw new PlatformNotSupportedException("macOS power assertions are unavailable.");
         }
 
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            cancellationToken.ThrowIfCancellationRequested();
+            _idleAssertion ??= CreateRequiredAssertion(PreventUserIdleSystemSleep);
+            cancellationToken.ThrowIfCancellationRequested();
+            _systemAssertion ??= CreateRequiredAssertion(PreventSystemSleep);
+            cancellationToken.ThrowIfCancellationRequested();
 
-            StopCore(releaseClamshellConnection: false);
-
-            _allowClosedLid = allowClosedLid;
-            _preventDisplaySleep = preventDisplaySleep;
-            LastWarning = null;
-
-            CreateAssertions();
-            if (_allowClosedLid)
-                SetClamshellSleepDisabled(true);
-        }
-
-        if (allowClosedLid)
-        {
-            try
+            if (options.PreventDisplaySleep)
             {
-                SetPmsetDisableSleep(true);
-                if (!ReadSleepDisabledFromIoreg())
-                    throw new InvalidOperationException("pmset ran, but SleepDisabled is still No.");
-
-                lock (_gate)
-                    _pmsetDisableSleepHeld = true;
-
-                LastWarning = null;
-                AppLog.Write("pmset disablesleep 1 OK (ioreg SleepDisabled=Yes)");
-            }
-            catch (Exception ex)
-            {
-                lock (_gate)
-                {
-                    _pmsetDisableSleepHeld = false;
-                    LastWarning = "Closed lid not activated (SleepDisabled). " + ex.Message;
-                }
-
-                AppLog.Write($"pmset disablesleep FAILED: {ex.Message}");
-            }
-        }
-        else
-        {
-            LastWarning = null;
-        }
-
-        lock (_gate)
-        {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-
-            _heartbeat = new Timer(
-                _ =>
-                {
-                    try
-                    {
-                        bool reapplyPmset;
-                        lock (_gate)
-                        {
-                            if (!_active || !_allowClosedLid)
-                                return;
-                            SetClamshellSleepDisabled(true);
-                            reapplyPmset = _pmsetDisableSleepHeld;
-                        }
-
-                        if (reapplyPmset && !ReadSleepDisabledFromIoreg())
-                        {
-                            AppLog.Write("heartbeat: SleepDisabled was reset, retrying pmset");
-                            try { SetPmsetDisableSleep(true); }
-                            catch (Exception ex) { AppLog.Write($"heartbeat pmset: {ex.Message}"); }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        AppLog.Write($"heartbeat error: {ex.Message}");
-                    }
-                },
-                null,
-                TimeSpan.FromSeconds(30),
-                TimeSpan.FromSeconds(30));
-
-            if (duration is { } d && d > TimeSpan.Zero)
-            {
-                _sessionEndsAt = DateTimeOffset.UtcNow + d;
-                _sessionTimer = new Timer(
-                    _ =>
-                    {
-                        try { Stop(); }
-                        catch (Exception ex) { AppLog.Write($"session timer error: {ex.Message}"); }
-                    },
-                    null,
-                    d,
-                    Timeout.InfiniteTimeSpan);
+                _displayAssertion ??= _power.TryCreateAssertion(PreventUserIdleDisplaySleep);
             }
             else
             {
-                _sessionEndsAt = null;
+                ReleaseAssertion(ref _displayAssertion);
             }
 
-            _active = true;
-        }
+            cancellationToken.ThrowIfCancellationRequested();
+            var closedLid = false;
+            if (options.AllowClosedLid)
+            {
+                closedLid = TryApplyClosedLid(cancellationToken);
+            }
+            else
+            {
+                ReleaseClosedLid();
+            }
 
-        StateChanged?.Invoke(this, EventArgs.Empty);
+            cancellationToken.ThrowIfCancellationRequested();
+            return new AppliedAwakeOptions(closedLid, _displayAssertion.HasValue);
+        }
     }
 
-    /// <summary>
-    /// Stops the keep-awake session
-    /// </summary>
-    public void Stop()
+    public bool? IsLidClosed() => SupportsClosedLid ? _power.ReadLidClosed() : null;
+
+    public void Release()
     {
+        // Interrupt a running heartbeat before waiting for its lock.
+        Volatile.Read(ref _heartbeat)?.Cancel();
         lock (_gate)
         {
-            if (_disposed)
-                return;
-            StopCore(releaseClamshellConnection: false);
-        }
-
-        StateChanged?.Invoke(this, EventArgs.Empty);
-    }
-
-    /// <summary>
-    /// Reads whether the lid is currently closed
-    /// </summary>
-    /// <returns>True when closed, false when open, or null when unknown</returns>
-    public bool? IsLidClosed()
-    {
-        if (!IsSupported)
-            return null;
-
-        try
-        {
-            return ReadIoregBoolean(KeyAppleClamshellState);
-        }
-        catch
-        {
-            return null;
+            if (!_disposed)
+            {
+                ReleaseCore();
+            }
         }
     }
 
-    /// <summary>
-    /// Reads SleepDisabled from IORegistry
-    /// </summary>
-    /// <returns>True when system sleep is disabled</returns>
-    public bool IsSystemSleepDisabled() => ReadSleepDisabledFromIoreg();
-
-    /// <summary>
-    /// Stops the session and releases native resources
-    /// </summary>
     public void Dispose()
     {
+        Volatile.Read(ref _heartbeat)?.Cancel();
         lock (_gate)
         {
             if (_disposed)
+            {
                 return;
-            StopCore(releaseClamshellConnection: true);
+            }
+
+            ReleaseCore();
             _disposed = true;
         }
     }
 
-    /// <summary>
-    /// Releases assertions and restores sleep settings
-    /// </summary>
-    /// <param name="releaseClamshellConnection">Whether to close the IOKit connection</param>
-    private void StopCore(bool releaseClamshellConnection)
-    {
-        _sessionTimer?.Dispose();
-        _sessionTimer = null;
-        _sessionEndsAt = null;
-        _heartbeat?.Dispose();
-        _heartbeat = null;
+    private uint CreateRequiredAssertion(string type) =>
+        _power.TryCreateAssertion(type) ?? throw new InvalidOperationException("Could not prevent macOS system sleep.");
 
-        if (_allowClosedLid && _active)
+    private void ReleaseAssertion(ref uint? assertion)
+    {
+        if (assertion is { } id)
         {
-            try { SetClamshellSleepDisabled(false); }
-            catch (Exception ex) { AppLog.Write($"clamshell enable error: {ex.Message}"); }
+            _power.ReleaseAssertion(id);
+            assertion = null;
+        }
+    }
+
+    private void ReleaseCore()
+    {
+        List<Exception> failures = [];
+        TryRelease(ReleaseClosedLid, failures);
+        TryRelease(() => ReleaseAssertion(ref _displayAssertion), failures);
+        TryRelease(() => ReleaseAssertion(ref _systemAssertion), failures);
+        TryRelease(() => ReleaseAssertion(ref _idleAssertion), failures);
+        ThrowReleaseFailures(failures);
+    }
+
+    private bool TryApplyClosedLid(CancellationToken cancellationToken)
+    {
+        if (_restoreSleepSetting)
+        {
+            _power.EnsureSleepCommandFinished();
         }
 
-        if (_pmsetDisableSleepHeld)
+        cancellationToken.ThrowIfCancellationRequested();
+        var state = _power.ReadSleepState();
+        if (!_restoreSleepSetting)
         {
-            try
+            if (state.Effective == true)
             {
-                SetPmsetDisableSleep(false);
-                AppLog.Write("pmset disablesleep 0 OK");
+                StartHeartbeat(cancellationToken);
+                return true;
             }
-            catch (Exception ex)
+
+            if (!state.SleepEnabled || !_power.EnsurePowerProtect(
+                    PrepareForAdminPrompt, FinishAdminPrompt, cancellationToken))
             {
-                AppLog.Write($"pmset disablesleep 0 FAILED: {ex.Message}");
-                LastWarning = "Failed to restore sleep. Run: sudo pmset -a disablesleep 0";
+                ReleaseClosedLid();
+                return false;
             }
 
-            _pmsetDisableSleepHeld = false;
-        }
-
-        ReleaseAssertions();
-        if (releaseClamshellConnection)
-            CloseClamshellHandles();
-        _active = false;
-    }
-
-    /// <summary>
-    /// Creates IOPM assertions for the current options
-    /// </summary>
-    private void CreateAssertions()
-    {
-        ReleaseAssertions();
-        CreateAssertion(PreventUserIdleSystemSleep, "AmphetamineNet idle system");
-        CreateAssertion(PreventSystemSleep, "AmphetamineNet system");
-        if (_preventDisplaySleep)
-            CreateAssertion(PreventUserIdleDisplaySleep, "AmphetamineNet display");
-    }
-
-    /// <summary>
-    /// Creates a single IOPM assertion
-    /// </summary>
-    /// <param name="type">IOPM assertion type</param>
-    /// <param name="name">Assertion display name</param>
-    private void CreateAssertion(string type, string name)
-    {
-        var typeRef = CFStringCreateWithCString(IntPtr.Zero, type, kCFStringEncodingUTF8);
-        var nameRef = CFStringCreateWithCString(IntPtr.Zero, name, kCFStringEncodingUTF8);
-        if (typeRef == IntPtr.Zero || nameRef == IntPtr.Zero)
-        {
-            if (typeRef != IntPtr.Zero) CFRelease(typeRef);
-            if (nameRef != IntPtr.Zero) CFRelease(nameRef);
-            throw new InvalidOperationException($"CFStringCreate failed for assertion {type}");
-        }
-
-        try
-        {
-            var kr = IOPMAssertionCreateWithName(typeRef, kIOPMAssertionLevelOn, nameRef, out var id);
-            if (kr != kIOReturnSuccess)
-                throw new InvalidOperationException($"IOPMAssertionCreateWithName({type}) failed: 0x{kr:X8}");
-            _assertionIds.Add(id);
-        }
-        finally
-        {
-            CFRelease(typeRef);
-            CFRelease(nameRef);
-        }
-    }
-
-    /// <summary>
-    /// Releases all held IOPM assertions
-    /// </summary>
-    private void ReleaseAssertions()
-    {
-        foreach (var id in _assertionIds)
-            IOPMAssertionRelease(id);
-        _assertionIds.Clear();
-    }
-
-    /// <summary>
-    /// Opens an IOKit connection to IOPMrootDomain
-    /// </summary>
-    private void EnsureClamshellConnection()
-    {
-        if (_rootDomainConnection != 0)
-            return;
-
-        _rootDomainService = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"));
-        if (_rootDomainService == 0)
-            throw new InvalidOperationException("IOPMrootDomain not found");
-
-        var kr = IOServiceOpen(_rootDomainService, CurrentMachTask, 0, out _rootDomainConnection);
-        if (kr != kIOReturnSuccess || _rootDomainConnection == 0)
-        {
-            IOObjectRelease(_rootDomainService);
-            _rootDomainService = 0;
-            _rootDomainConnection = 0;
-            throw new InvalidOperationException($"IOServiceOpen(IOPMrootDomain) failed: 0x{kr:X8}");
-        }
-    }
-
-    /// <summary>
-    /// Enables or disables clamshell sleep via IOKit
-    /// </summary>
-    /// <param name="disable">True to disable clamshell sleep</param>
-    private void SetClamshellSleepDisabled(bool disable)
-    {
-        EnsureClamshellConnection();
-        ulong input = disable ? 1uL : 0uL;
-        var kr = IOConnectCallScalarMethod(
-            _rootDomainConnection,
-            kPMSetClamshellSleepState,
-            ref input,
-            1,
-            IntPtr.Zero,
-            IntPtr.Zero);
-
-        if (kr != kIOReturnSuccess)
-            throw new InvalidOperationException($"kPMSetClamshellSleepState failed: 0x{kr:X8}");
-    }
-
-    /// <summary>
-    /// Closes IOKit clamshell handles
-    /// </summary>
-    private void CloseClamshellHandles()
-    {
-        if (_rootDomainConnection != 0)
-        {
-            IOServiceClose(_rootDomainConnection);
-            _rootDomainConnection = 0;
-        }
-
-        if (_rootDomainService != 0)
-        {
-            IOObjectRelease(_rootDomainService);
-            _rootDomainService = 0;
-        }
-    }
-
-    /// <summary>
-    /// Reads a boolean IORegistry property from IOPMrootDomain
-    /// </summary>
-    /// <param name="key">CFString property key</param>
-    /// <returns>Property value, or null when unavailable</returns>
-    private static bool? ReadIoregBoolean(IntPtr key)
-    {
-        if (key == IntPtr.Zero)
-            return null;
-
-        var service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"));
-        if (service == 0)
-            return null;
-
-        try
-        {
-            var prop = IORegistryEntryCreateCFProperty(service, key, IntPtr.Zero, 0);
-            if (prop == IntPtr.Zero)
-                return null;
-
-            try
+            // Authorization can keep the app waiting while another tool changes SleepDisabled.
+            cancellationToken.ThrowIfCancellationRequested();
+            state = _power.ReadSleepState();
+            if (state.Effective == true)
             {
-                var typeId = CFGetTypeID(prop);
-                if (typeId == CFBooleanGetTypeID())
-                    return CFBooleanGetValue(prop) != 0;
-
-                if (typeId == CFNumberGetTypeID() &&
-                    CFNumberGetValue(prop, kCFNumberIntType, out var number) != 0)
-                    return number != 0;
-
-                return null;
+                StartHeartbeat(cancellationToken);
+                return true;
             }
-            finally
+
+            if (!state.SleepEnabled)
             {
-                CFRelease(prop);
+                ReleaseClosedLid();
+                return false;
             }
         }
-        finally
+
+        if (!state.SleepDisabled && !TryDisableSleep(cancellationToken))
         {
-            IOObjectRelease(service);
+            ReleaseClosedLid();
+            return false;
         }
+
+        if ((!_restoreClamshell || _protectionLost) && !TryApplyClamshell(cancellationToken))
+        {
+            ReleaseClosedLid();
+            return false;
+        }
+
+        StartHeartbeat(cancellationToken);
+        return true;
     }
 
-    /// <summary>
-    /// Reads the SleepDisabled IORegistry flag
-    /// </summary>
-    /// <returns>True when SleepDisabled is set</returns>
-    private static bool ReadSleepDisabledFromIoreg() => ReadIoregBoolean(KeySleepDisabled) == true;
-
-    /// <summary>
-    /// Runs pmset disablesleep through Power Protect
-    /// </summary>
-    /// <param name="disable">True to disable system sleep</param>
-    private void SetPmsetDisableSleep(bool disable)
+    private bool TryDisableSleep(CancellationToken cancellationToken)
     {
-        var value = disable ? "1" : "0";
-        if (PowerProtect.TryPmsetDisableSleep(disable, out var err))
+        cancellationToken.ThrowIfCancellationRequested();
+        // Once started, even a failed, cancelled or timed-out command may have written the setting.
+        return _power.TrySetSleepDisabled(true, cancellationToken, () => _restoreSleepSetting = true) &&
+               _power.ReadSleepState(true, cancellationToken).SleepDisabled;
+    }
+
+    private bool TryApplyClamshell(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!_power.TrySetClamshellProtection(true, cancellationToken))
         {
-            AppLog.Write($"sudo -n pmset disablesleep {value} OK");
+            return false;
+        }
+
+        _restoreClamshell = true;
+        return true;
+    }
+
+    private void ReleaseClosedLid()
+    {
+        StopHeartbeat();
+        List<Exception> failures = [];
+        if (_restoreClamshell)
+        {
+            TryRelease(() =>
+            {
+                if (!_power.TrySetClamshellProtection(false, CancellationToken.None))
+                {
+                    throw new InvalidOperationException("Could not restore macOS clamshell sleep.");
+                }
+
+                _restoreClamshell = false;
+            }, failures);
+        }
+
+        if (!_restoreClamshell)
+        {
+            TryRelease(_power.CloseClamshellConnection, failures);
+        }
+
+        TryRelease(RestoreSleepSetting, failures);
+        ThrowReleaseFailures(failures);
+    }
+
+    private void RestoreSleepSetting()
+    {
+        if (!_restoreSleepSetting)
+        {
             return;
         }
 
-        if (!PowerProtect.IsSudoersInstalled())
+        _power.EnsureSleepCommandFinished();
+        if (!_power.ReadSleepState().SleepEnabled)
         {
-            EnsurePowerProtectInstalled();
-            if (PowerProtect.TryPmsetDisableSleep(disable, out err))
+            _power.TrySetSleepDisabled(false, CancellationToken.None);
+            if (!_power.ReadSleepState(false, CancellationToken.None).SleepEnabled)
             {
-                AppLog.Write($"sudo -n pmset disablesleep {value} OK (after install)");
+                throw new InvalidOperationException("Could not confirm that macOS sleep was restored.");
+            }
+        }
+
+        _restoreSleepSetting = false;
+    }
+
+    private void StartHeartbeat(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_heartbeat is null || _protectionLost)
+        {
+            StopHeartbeat();
+            var heartbeat = new Heartbeat();
+            heartbeat.Timer = _clock.CreateTimer(_ => RefreshProtection(heartbeat), null, HeartbeatInterval, HeartbeatInterval);
+            Volatile.Write(ref _heartbeat, heartbeat);
+        }
+
+        _protectionLost = false;
+    }
+
+    private void StopHeartbeat()
+    {
+        var heartbeat = _heartbeat;
+        Volatile.Write(ref _heartbeat, null);
+        heartbeat?.Cancel();
+        heartbeat?.Dispose();
+        _protectionLost = false;
+    }
+
+    private void RefreshProtection(Heartbeat heartbeat)
+    {
+        lock (_gate)
+        {
+            if (_heartbeat != heartbeat || _protectionLost || heartbeat.Token.IsCancellationRequested)
+            {
                 return;
             }
+
+            try
+            {
+                var state = _power.ReadSleepState();
+                var sleepDisabled = _restoreSleepSetting
+                    ? state.SleepDisabled || (state.IsKnown && TryDisableSleep(heartbeat.Token))
+                    : state.Effective == true;
+                heartbeat.Token.ThrowIfCancellationRequested();
+                if (sleepDisabled && (!_restoreClamshell || _power.TrySetClamshellProtection(true, heartbeat.Token)))
+                {
+                    return;
+                }
+            }
+            catch (Exception)
+            {
+                // A failed refresh is handled by the coordinator. Keep ownership for Release or retry.
+            }
+
+            if (heartbeat.Token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            _protectionLost = true;
+            heartbeat.Timer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         }
 
-        throw new InvalidOperationException(
-            $"Failed to run pmset disablesleep {value}: {err}");
+        ProtectionLost?.Invoke(this, EventArgs.Empty);
+    }
+
+    private static void TryRelease(Action release, List<Exception> failures)
+    {
+        try
+        {
+            release();
+        }
+        catch (Exception ex)
+        {
+            failures.Add(ex);
+        }
+    }
+
+    private static void ThrowReleaseFailures(List<Exception> failures)
+    {
+        if (failures.Count != 0)
+        {
+            throw new AggregateException("Some macOS sleep protection could not be released.", failures);
+        }
+    }
+
+    private sealed class Heartbeat : IDisposable
+    {
+        private readonly CancellationTokenSource _cancellation = new();
+
+        public Heartbeat()
+        {
+            Token = _cancellation.Token;
+        }
+
+        public CancellationToken Token { get; }
+        public ITimer? Timer { get; set; }
+
+        public void Cancel()
+        {
+            try
+            {
+                _cancellation.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Release may race with replacement of the heartbeat.
+            }
+        }
+
+        public void Dispose()
+        {
+            Timer?.Dispose();
+            _cancellation.Dispose();
+        }
     }
 }

@@ -1,629 +1,528 @@
-using System.Collections.ObjectModel;
-using Avalonia.Threading;
-using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.Input;
 using AmphetamineNet.Services;
+using CommunityToolkit.Mvvm.Input;
 
 namespace AmphetamineNet.ViewModels;
 
-/// <summary>
-/// Represents a selectable session duration
-/// </summary>
-/// <param name="Minutes">Duration in minutes</param>
-public sealed record DurationOption(int Minutes)
-{
-    /// <summary>
-    /// Localized duration label
-    /// </summary>
-    /// <value>Display title</value>
-    public string Title => Localization.FormatDuration(Minutes);
-
-    /// <summary>
-    /// Returns the localized duration title
-    /// </summary>
-    /// <returns>Duration title</returns>
-    public override string ToString() => Title;
-}
-
-/// <summary>
-/// View model for keep-awake session state and settings
-/// </summary>
+/// <summary>Session commands and the small, observable projection shared by the tray and the panel.</summary>
 public sealed partial class MainViewModel : ViewModelBase, IDisposable
 {
-    /// <summary>
-    /// Built-in timer durations in minutes
-    /// </summary>
     public static readonly int[] PresetDurations = [0, 5, 15, 30, 60, 120, 300, 480];
-
-    /// <summary>
-    /// macOS keep-awake service
-    /// </summary>
-    private readonly MacKeepAwakeService _keepAwake;
-
-    /// <summary>
-    /// Persisted application settings
-    /// </summary>
     private readonly AppSettings _settings;
-
-    /// <summary>
-    /// Timer that refreshes lid status
-    /// </summary>
-    private readonly DispatcherTimer? _lidTimer;
-
-    /// <summary>
-    /// Timer that updates the session countdown
-    /// </summary>
-    private readonly DispatcherTimer? _countdownTimer;
-
-    /// <summary>
-    /// Whether the object has been disposed
-    /// </summary>
+    private readonly AwakeSession _session;
+    private readonly TimeProvider _clock;
+    private Task _settingsWrite = Task.CompletedTask;
+    private string? _settingsWarning;
+    private DateTime _displayDate;
     private bool _disposed;
 
-    /// <summary>
-    /// Last published detail text
-    /// </summary>
-    private string _lastDetail = "";
+    public MainViewModel(IKeepAwakeProvider provider, AppSettings settings, TimeProvider? timeProvider = null)
+        : this(provider, settings, timeProvider ?? TimeProvider.System, UiDispatch.Post) { }
 
-    /// <summary>
-    /// Last published error text
-    /// </summary>
-    private string? _lastError;
-
-    /// <summary>
-    /// Last known lid-closed state
-    /// </summary>
-    private bool? _lastLid;
-
-    /// <summary>
-    /// Last known session active state
-    /// </summary>
-    private bool _lastActive;
-
-    /// <summary>
-    /// Last published countdown text
-    /// </summary>
-    private string _lastRemainingKey = "";
-
-    /// <summary>
-    /// Creates the main session view model
-    /// </summary>
-    /// <param name="keepAwake">macOS keep-awake service</param>
-    /// <param name="settings">Loaded application settings</param>
-    public MainViewModel(MacKeepAwakeService keepAwake, AppSettings settings)
+    internal MainViewModel(IKeepAwakeProvider provider, AppSettings settings, TimeProvider clock, Action<Action> post)
     {
-        _keepAwake = keepAwake;
         _settings = settings;
-        _keepAwake.StateChanged += OnKeepAwakeStateChanged;
+        _settings.Theme = Appearance.Normalize(settings.Theme);
+        _clock = clock;
+        _session = new AwakeSession(provider, clock, post);
+        _session.Changed += Refresh;
+        _session.TimeChanged += RefreshCountdown;
 
+        // Hydrate the complete snapshot without firing change handlers or saving partial defaults.
         Localization.SetLanguage(settings.Language);
-
-        RebuildDurations();
-        SelectedDurationMinutes = ResolveInitialDuration(settings);
-        AllowClosedLid = settings.AllowClosedLid;
-        PreventDisplaySleep = settings.PreventDisplaySleep;
-        CustomDurationMinutes = settings.CustomDurationMinutes;
-
-        // Set language last so PersistSettings writes the loaded code, not the default.
-        var language = Localization.Normalize(settings.Language);
-        if (string.Equals(Language, language, StringComparison.OrdinalIgnoreCase))
+        if (settings.CustomDurationMinutes is not (>= 1 and <= 1440))
         {
+            settings.CustomDurationMinutes = null;
+        }
+        if (!PresetDurations.Contains(settings.DurationMinutes) && settings.DurationMinutes != settings.CustomDurationMinutes)
+        {
+            settings.DurationMinutes = 0;
+            settings.StartWithSession = false;
+            _settingsWarning = "message.load";
+        }
+        if (settings.DurationMinutes > 0)
+        {
+            LastTimerMinutes = settings.DurationMinutes;
+        }
+        if (settings.LoadFailed)
+        {
+            _settingsWarning = "message.load";
+        }
+    }
+
+    internal event Action? MenuChanged;
+    internal event Action? CountdownChanged;
+    internal event Action? AppearanceChanged;
+    internal Task SettingsWritten => _settingsWrite;
+    internal AwakeSession Session => _session;
+    public int SelectedDurationMinutes => _settings.DurationMinutes;
+    // Shared by successive flyouts, including platforms which dispose the window on dismissal.
+    internal int LastTimerMinutes { get; private set; } = 60;
+    public int? CustomDurationMinutes => _settings.CustomDurationMinutes;
+    internal string Theme
+    {
+        get => _settings.Theme;
+        set
+        {
+            var next = Appearance.Normalize(value);
+            if (!_session.IsClosing && next != _settings.Theme)
+            {
+                _settings.Theme = next;
+                SaveAppearance();
+            }
+        }
+    }
+
+    internal bool AnimationsEnabled
+    {
+        get => _settings.AnimationsEnabled;
+        set
+        {
+            if (!_session.IsClosing && value != _settings.AnimationsEnabled)
+            {
+                _settings.AnimationsEnabled = value;
+                SaveAppearance();
+            }
+        }
+    }
+
+    private bool _reduceMotion;
+    internal bool MotionEnabled => AnimationsEnabled && !_reduceMotion;
+
+    internal void SetReducedMotion(bool reduced)
+    {
+        if (_reduceMotion != reduced)
+        {
+            _reduceMotion = reduced;
+            AppearanceChanged?.Invoke();
+        }
+    }
+
+    private void SaveAppearance()
+    {
+        PersistSettings();
+        AppearanceChanged?.Invoke();
+    }
+    public bool IsSessionActive => _session.IsActive;
+    public bool IsTimedSession => IsSessionActive && _session.EndsAt.HasValue;
+    public bool IsBusy => _session.Busy;
+    public bool IsPartial => _session.Partial;
+    public bool CanCancel => _session.Phase is SessionPhase.Starting or SessionPhase.Updating && !_session.Cancelling;
+    internal string CancelText => Localization.T(IsSessionActive ? "panel.stop_pending" : "panel.cancel");
+    public bool NeedsRecovery => _session.Phase == SessionPhase.Recovery;
+    public bool CanRetry => !IsBusy && (IsPartial || NeedsRecovery || _session.Phase == SessionPhase.Failed);
+    public bool CanStart => !_session.IsClosing && !IsBusy && !NeedsRecovery && !HasSession;
+    public bool CanExtend => _session.CanExtend;
+    public bool SupportsClosedLid => _session.SupportsClosedLid;
+    public bool EffectiveDisplay => IsSessionActive && _session.Applied.DisplayAwake && !(_session.Lost && !SupportsClosedLid);
+    public bool EffectiveLid => IsSessionActive && _session.Applied.ClosedLid && !_session.Lost;
+    internal bool DisplayChecked => IsSessionActive ? EffectiveDisplay : PreventDisplaySleep;
+    internal bool LidChecked => IsSessionActive ? EffectiveLid : AllowClosedLid;
+    internal TrayVisual TrayVisual => _session.Phase switch
+    {
+        SessionPhase.Starting or SessionPhase.Stopping or SessionPhase.Updating => new(TrayMark.Pending),
+        SessionPhase.Recovery => new(TrayMark.Recovery),
+        SessionPhase.Failed => new(TrayMark.Failed),
+        SessionPhase.Paused => new(TrayMark.Paused),
+        SessionPhase.Active when IsProcessSession => new(TrayMark.Process, EffectiveDisplay, EffectiveLid, IsPartial),
+        SessionPhase.Active => new(IsTimedSession ? TrayMark.Timed : TrayMark.Unlimited, EffectiveDisplay, EffectiveLid, IsPartial),
+        _ => new(TrayMark.Idle),
+    };
+    public double? SessionProgress => _session.Progress;
+    public string RemainingText { get; private set; } = string.Empty;
+
+    public string StatusText => Localization.T(_session.Cancelling ? "status.cancelling" : _session.Phase switch
+    {
+        SessionPhase.Starting => "status.starting",
+        SessionPhase.Updating => "status.updating",
+        SessionPhase.Active when IsPartial => "status.partial",
+        SessionPhase.Active => "status.active",
+        SessionPhase.Stopping => "status.stopping",
+        SessionPhase.Ended => "status.ended",
+        SessionPhase.Failed => "status.failed",
+        SessionPhase.Paused => "mode.paused",
+        SessionPhase.Recovery => "status.restore",
+        _ => "status.inactive",
+    });
+
+    public string? ErrorText
+    {
+        get
+        {
+            var power = PowerWarning;
+            if (_settingsWarning is null)
+            {
+                return power;
+            }
+            var settings = Localization.T(_settingsWarning);
+            return power is null ? settings : $"{power} {settings}";
+        }
+    }
+
+    private string? PowerWarning
+    {
+        get
+        {
+            if (NeedsRecovery)
+            {
+                return Localization.T("message.restore");
+            }
+            if (_session.Phase == SessionPhase.Failed)
+            {
+                return Localization.T("message.failed");
+            }
+            if (IsPartial)
+            {
+                var parts = new List<string>();
+                if (AllowClosedLid && !EffectiveLid)
+                {
+                    parts.Add(Localization.T("message.lid"));
+                }
+                if (PreventDisplaySleep && !EffectiveDisplay)
+                {
+                    parts.Add(Localization.T("message.display"));
+                }
+                if (!PreventDisplaySleep && EffectiveDisplay)
+                {
+                    parts.Add(Localization.T("message.display_release"));
+                }
+                return parts.Count > 0 ? string.Join(" ", parts) : Localization.T("message.options");
+            }
+            return null;
+        }
+    }
+
+    public string DetailText
+    {
+        get
+        {
+            if (IsPaused)
+            {
+                var reason = Localization.T(_session.AwaitingPowerStatus ? "mode.unknown" : "mode.await_ac");
+                return _deadline is { } deadline
+                    ? $"{string.Format(Localization.T("mode.deadline"), TimeZoneInfo.ConvertTime(deadline, _clock.LocalTimeZone).ToString("g"))} · {reason}"
+                    : reason;
+            }
+            if (!IsSessionActive)
+            {
+                return Localization.T(IsBusy ? "status.await" : _session.ProcessEnded ? "mode.exited" : _session.Phase == SessionPhase.Ended
+                    ? "detail.restored" : "panel.choose_duration");
+            }
+            var parts = new List<string>();
+            if (_profile is not null)
+            {
+                parts.Add(_profile.Name);
+            }
+            if (_process is not null)
+            {
+                parts.Add($"{Localization.T("mode.process_end")} · {_process.Name}");
+            }
+            else if (_session.EndsAt is { } end)
+            {
+                var local = TimeZoneInfo.ConvertTime(end, _clock.LocalTimeZone);
+                var days = (local.Date - _clock.GetLocalNow().Date).Days;
+                parts.Add(_deadline.HasValue
+                    ? string.Format(Localization.T("mode.deadline"), local.ToString("g", System.Globalization.CultureInfo.CurrentUICulture))
+                    : days > 1 ? local.ToString("g") :
+                    string.Format(Localization.T(days == 1 ? "detail.tomorrow" : "detail.until"), local.ToString("t")));
+            }
+            else
+            {
+                parts.Add(Localization.T("duration.indefinitely"));
+            }
+            parts.Add(ActiveOptionsText);
+            if (OnlyOnMains)
+            {
+                parts.Add(Localization.T("profile.only_mains"));
+            }
+            return string.Join(" · ", parts);
+        }
+    }
+
+    public string ActiveOptionsText =>
+        FormatOptions(EffectiveDisplay, EffectiveLid);
+
+    internal string NextOptionsText => FormatOptions(PreventDisplaySleep, AllowClosedLid) +
+        (OnlyOnMains ? " · " + Localization.T("profile.only_mains") : "");
+
+    private static string FormatOptions(bool display, bool lid) =>
+        Localization.T(display ? "detail.display" : "detail.system") +
+        (lid ? " ·\u00A0" + Localization.T("detail.lid") : "");
+
+    /// <summary>A switch represents the confirmed result during a session. Retrying preserves its deadline.</summary>
+    internal void ToggleOption(bool display)
+    {
+        if (!CanChangeOptions)
+        {
+            return;
+        }
+        if (IsPartial && (display ? PreventDisplaySleep != EffectiveDisplay : AllowClosedLid != EffectiveLid))
+        {
+            RetryCommand.Execute(null);
+        }
+        else if (display)
+        {
+            PreventDisplaySleep = !PreventDisplaySleep;
+        }
+        else
+        {
+            AllowClosedLid = !AllowClosedLid;
+        }
+    }
+
+    public bool AllowClosedLid
+    {
+        get => SupportsClosedLid && (_profile?.Lid ?? _settings.AllowClosedLid);
+        set
+        {
+            if (SupportsClosedLid && AllowClosedLid != value && CanChangeOptions)
+            {
+                if (_profile is not null)
+                {
+                    _profile = _profile with { Lid = value };
+                }
+                else
+                {
+                    _settings.AllowClosedLid = value;
+                }
+                ApplyOptions();
+            }
+        }
+    }
+
+    public bool PreventDisplaySleep
+    {
+        get => _profile?.Display ?? _settings.PreventDisplaySleep;
+        set
+        {
+            if (PreventDisplaySleep != value && CanChangeOptions)
+            {
+                if (_profile is not null)
+                {
+                    _profile = _profile with { Display = value };
+                }
+                else
+                {
+                    _settings.PreventDisplaySleep = value;
+                }
+                ApplyOptions();
+            }
+        }
+    }
+
+    public string Language
+    {
+        get => Localization.CurrentLanguage;
+        set
+        {
+            var language = Localization.Normalize(value);
+            if (_session.IsClosing || language == Language)
+            {
+                return;
+            }
+            _settings.Language = language;
             Localization.SetLanguage(language);
+            PersistSettings();
+            OnPropertyChanged();
+            Refresh();
         }
-        else
-        {
-            Language = language;
-        }
-
-        _lidTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
-        _lidTimer.Tick += (_, _) => RefreshLidStatusOnly();
-        _lidTimer.Start();
-
-        _countdownTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _countdownTimer.Tick += (_, _) => TickCountdown();
-        _countdownTimer.Start();
-
-        RefreshStatus(force: true);
-
-        if (settings.StartWithSession)
-            StartSession();
     }
 
-    /// <summary>
-    /// Available duration options for the UI
-    /// </summary>
-    /// <value>Observable duration list</value>
-    public ObservableCollection<DurationOption> Durations { get; } = [];
+    private bool CanChangeOptions => !IsBusy && !IsPaused && !NeedsRecovery && !_session.IsClosing;
+    private AwakeOptions Requested => new(AllowClosedLid, PreventDisplaySleep);
 
-    /// <summary>
-    /// Currently selected duration in minutes
-    /// </summary>
-    /// <value>Duration in minutes</value>
-    public int SelectedDurationMinutes { get; private set; }
-
-    /// <summary>
-    /// Currently selected duration option
-    /// </summary>
-    /// <value>Selected duration option</value>
-    public DurationOption SelectedDuration =>
-        Durations.FirstOrDefault(d => d.Minutes == SelectedDurationMinutes)
-        ?? Durations.FirstOrDefault()
-        ?? new DurationOption(0);
-
-    /// <summary>
-    /// Keeps the Mac awake with the lid closed
-    /// </summary>
-    /// <value>True when closed-lid keep-awake is enabled</value>
-    [ObservableProperty]
-    public partial bool AllowClosedLid { get; set; }
-
-    /// <summary>
-    /// Prevents the display from sleeping
-    /// </summary>
-    /// <value>True when display sleep is blocked</value>
-    [ObservableProperty]
-    public partial bool PreventDisplaySleep { get; set; }
-
-    /// <summary>
-    /// Whether a keep-awake session is running
-    /// </summary>
-    /// <value>True when the session is active</value>
-    [ObservableProperty]
-    public partial bool IsSessionActive { get; set; }
-
-    /// <summary>
-    /// Short session status text
-    /// </summary>
-    /// <value>Localized status label</value>
-    [ObservableProperty]
-    public partial string StatusText { get; set; } = "Inactive";
-
-    /// <summary>
-    /// Lid state text for the UI
-    /// </summary>
-    /// <value>Lid status label</value>
-    [ObservableProperty]
-    public partial string LidStatusText { get; set; } = "Lid: —";
-
-    /// <summary>
-    /// Detailed session status text
-    /// </summary>
-    /// <value>Detail description</value>
-    [ObservableProperty]
-    public partial string DetailText { get; set; } = string.Empty;
-
-    /// <summary>
-    /// Last error or warning text
-    /// </summary>
-    /// <value>Error message, or null</value>
-    [ObservableProperty]
-    public partial string? ErrorText { get; set; }
-
-    /// <summary>
-    /// Selected UI language code
-    /// </summary>
-    /// <value>BCP-47 language code</value>
-    [ObservableProperty]
-    public partial string Language { get; set; } = Localization.DefaultLanguage;
-
-    /// <summary>
-    /// Remembered custom timer duration
-    /// </summary>
-    /// <value>Custom duration in minutes, if any</value>
-    [ObservableProperty]
-    public partial int? CustomDurationMinutes { get; set; }
-
-    /// <summary>
-    /// Formatted remaining countdown text
-    /// </summary>
-    /// <value>Countdown string</value>
-    [ObservableProperty]
-    public partial string RemainingText { get; set; } = string.Empty;
-
-    /// <summary>
-    /// Whether the active session has a timer
-    /// </summary>
-    /// <value>True for timed active sessions</value>
-    public bool IsTimedSession => IsSessionActive && SelectedDurationMinutes > 0;
-
-    /// <summary>
-    /// Label for the start or stop action
-    /// </summary>
-    /// <value>Localized toggle label</value>
-    public string ToggleButtonText => IsSessionActive
-        ? Localization.T("menu.stop")
-        : Localization.T("menu.start");
-
-    /// <summary>
-    /// Handles session active state changes
-    /// </summary>
-    /// <param name="value">New active state</param>
-    partial void OnIsSessionActiveChanged(bool value)
+    private void ApplyOptions()
     {
-        OnPropertyChanged(nameof(ToggleButtonText));
-        OnPropertyChanged(nameof(IsTimedSession));
-    }
-
-    /// <summary>
-    /// Applies closed-lid option changes
-    /// </summary>
-    /// <param name="value">New closed-lid value</param>
-    partial void OnAllowClosedLidChanged(bool value)
-    {
-        PersistSettings();
-        if (IsSessionActive)
-            StartSession();
-        else
-            RefreshStatus(force: true);
-    }
-
-    /// <summary>
-    /// Applies display-awake option changes
-    /// </summary>
-    /// <param name="value">New display-awake value</param>
-    partial void OnPreventDisplaySleepChanged(bool value)
-    {
-        PersistSettings();
-        if (IsSessionActive)
-            StartSession();
-    }
-
-    /// <summary>
-    /// Applies UI language changes
-    /// </summary>
-    /// <param name="value">New language code</param>
-    partial void OnLanguageChanged(string value)
-    {
-        var normalized = Localization.Normalize(value);
-        if (!string.Equals(Language, normalized, StringComparison.OrdinalIgnoreCase))
-        {
-            // Keep the property aligned with the normalized code used for persistence.
-            Language = normalized;
-            return;
-        }
-
-        Localization.SetLanguage(normalized);
-        PersistSettings();
-        RebuildDurations();
-        OnPropertyChanged(nameof(SelectedDuration));
-        OnPropertyChanged(nameof(ToggleButtonText));
-        RefreshStatus(force: true);
-    }
-
-    /// <summary>
-    /// Persists custom duration changes
-    /// </summary>
-    /// <param name="value">New custom duration</param>
-    partial void OnCustomDurationMinutesChanged(int? value)
-    {
-        PersistSettings();
-        RebuildDurations();
-        OnPropertyChanged(nameof(SelectedDuration));
-    }
-
-    /// <summary>
-    /// Starts or stops the keep-awake session
-    /// </summary>
-    [RelayCommand]
-    private void ToggleSession()
-    {
-        if (IsSessionActive)
-            StopSession();
-        else
-            StartSession();
-    }
-
-    /// <summary>
-    /// Selects a duration and starts a session
-    /// </summary>
-    /// <param name="minutes">Duration in minutes</param>
-    [RelayCommand]
-    private void StartWithDuration(int minutes)
-    {
-        SetDuration(minutes);
-        StartSession();
-    }
-
-    /// <summary>
-    /// Selects a duration without starting a session
-    /// </summary>
-    /// <param name="minutes">Duration in minutes</param>
-    public void SetDuration(int minutes)
-    {
-        if (minutes < 0)
-            return;
-
-        if (!PresetDurations.Contains(minutes))
-            CustomDurationMinutes = minutes;
-
-        if (SelectedDurationMinutes != minutes)
-        {
-            SelectedDurationMinutes = minutes;
-            OnPropertyChanged(nameof(SelectedDurationMinutes));
-        }
-
-        OnPropertyChanged(nameof(SelectedDuration));
-        OnPropertyChanged(nameof(IsTimedSession));
-        PersistSettings();
-    }
-
-    /// <summary>
-    /// Saves a custom duration and starts a session
-    /// </summary>
-    /// <param name="minutes">Custom duration in minutes</param>
-    public void SetCustomDurationAndStart(int minutes)
-    {
-        if (minutes <= 0)
-            return;
-
-        CustomDurationMinutes = minutes;
-        SetDuration(minutes);
-        StartSession();
-    }
-
-    /// <summary>
-    /// Persists options and refreshes an active session
-    /// </summary>
-    [RelayCommand]
-    private void ApplyOptionChanges()
-    {
-        PersistSettings();
-        if (IsSessionActive)
-            StartSession();
-    }
-
-    /// <summary>
-    /// Starts a keep-awake session with current options
-    /// </summary>
-    [RelayCommand]
-    private void StartSession()
-    {
-        try
+        if (_profile is null)
         {
             PersistSettings();
-            TimeSpan? duration = SelectedDurationMinutes > 0
-                ? TimeSpan.FromMinutes(SelectedDurationMinutes)
-                : null;
-
-            _keepAwake.Start(AllowClosedLid, PreventDisplaySleep, duration);
-            RefreshStatus(force: true);
         }
-        catch (Exception ex)
+        if (IsSessionActive)
         {
-            SetError(ex.Message);
-            RefreshStatus(force: true);
+            _ = _session.UpdateAsync(Requested);
+        }
+        else
+        {
+            Refresh();
         }
     }
 
-    /// <summary>
-    /// Stops the keep-awake session
-    /// </summary>
+    public Task StartConfiguredSessionAsync() => _settings.StartWithSession ? StartAsync() : Task.CompletedTask;
+
+    public Task SetCustomDurationAndStartAsync(int minutes) =>
+        minutes is >= 1 and <= 1440 ? SelectAndStartAsync(minutes, fromEditor: true) : Task.CompletedTask;
+
     [RelayCommand]
-    private void StopSession()
+    private Task StartWithDurationAsync(int minutes) => SelectAndStartAsync(minutes, fromEditor: false);
+
+    private Task SelectAndStartAsync(int minutes, bool fromEditor)
     {
-        try
+        if (!CanChangeOptions || minutes is < 0 or > 1440)
         {
-            _keepAwake.Stop();
-            RefreshStatus(force: true);
+            return Task.CompletedTask;
         }
-        catch (Exception ex)
+        if (minutes > 0)
         {
-            SetError(ex.Message);
-            RefreshStatus(force: true);
+            LastTimerMinutes = minutes;
         }
+        var remember = (fromEditor || !PresetDurations.Contains(minutes)) && _settings.CustomDurationMinutes != minutes;
+        if (remember)
+        {
+            _settings.CustomDurationMinutes = minutes;
+        }
+        if (remember || _settings.DurationMinutes != minutes)
+        {
+            _settings.DurationMinutes = minutes;
+            PersistSettings();
+            OnPropertyChanged(nameof(SelectedDurationMinutes));
+            OnPropertyChanged(nameof(CustomDurationMinutes));
+        }
+        return StartAsync();
     }
 
-    /// <summary>
-    /// Persists settings and shows a confirmation detail
-    /// </summary>
+    private Task StartAsync() => StartModeAsync();
+
     [RelayCommand]
-    private void SaveSettings()
+    private Task ToggleSessionAsync() => HasSession ? StopSessionAsync() : CanStart ? StartAsync() : Task.CompletedTask;
+
+    [RelayCommand]
+    private Task StopSessionAsync() => _session.StopAsync();
+
+    [RelayCommand]
+    private void Cancel() => _session.Cancel();
+
+    [RelayCommand]
+    private void ExtendSession() => _session.Extend();
+
+    [RelayCommand]
+    private Task KeepAppliedAsync()
     {
+        if (!IsPartial || !CanChangeOptions)
+        {
+            return Task.CompletedTask;
+        }
+        if (_profile is not null)
+        {
+            _profile = _profile with { Display = EffectiveDisplay, Lid = EffectiveLid };
+            return _session.UpdateAsync(Requested);
+        }
+        _settings.PreventDisplaySleep = EffectiveDisplay;
+        if (SupportsClosedLid)
+        {
+            _settings.AllowClosedLid = EffectiveLid;
+        }
         PersistSettings();
-        SetDetail(Localization.T("detail.settings_saved"));
+        return _session.UpdateAsync(Requested);
     }
 
-    /// <summary>
-    /// Writes current options to AppSettings
-    /// </summary>
+    [RelayCommand]
+    private Task RetryAsync()
+    {
+        if (!CanRetry)
+        {
+            return Task.CompletedTask;
+        }
+        if (NeedsRecovery)
+        {
+            return StopSessionAsync();
+        }
+        return IsPartial ? _session.UpdateAsync(Requested) : StartModeAsync(_retryProfile, _process, _deadline);
+    }
+
+    private void Refresh()
+    {
+        if (_session.Phase == SessionPhase.Failed && _profile is not null)
+        {
+            // Retry belongs to the failed profile, but ordinary quick starts use the user's defaults.
+            _retryProfile = _profile;
+            _profile = null;
+        }
+        if (_session.Phase == SessionPhase.Ended)
+        {
+            _profile = null;
+            _retryProfile = null;
+            _process = null;
+            _deadline = null;
+        }
+        _displayDate = _clock.GetLocalNow().Date;
+        RemainingText = FormatRemaining();
+        OnPropertyChanged(nameof(AllowClosedLid));
+        OnPropertyChanged(nameof(PreventDisplaySleep));
+        OnPropertyChanged(nameof(EffectiveDisplay));
+        OnPropertyChanged(nameof(EffectiveLid));
+        OnPropertyChanged(nameof(IsSessionActive));
+        OnPropertyChanged(nameof(IsTimedSession));
+        OnPropertyChanged(nameof(IsBusy));
+        OnPropertyChanged(nameof(IsPartial));
+        OnPropertyChanged(nameof(CanCancel));
+        OnPropertyChanged(nameof(CanRetry));
+        OnPropertyChanged(nameof(NeedsRecovery));
+        OnPropertyChanged(nameof(CanStart));
+        OnPropertyChanged(nameof(CanExtend));
+        OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(DetailText));
+        OnPropertyChanged(nameof(ActiveOptionsText));
+        OnPropertyChanged(nameof(ErrorText));
+        OnPropertyChanged(nameof(RemainingText));
+        OnPropertyChanged(nameof(SessionProgress));
+        MenuChanged?.Invoke();
+    }
+
+    private string FormatRemaining() => _session.Remaining is { } remaining ? Localization.FormatRemaining(remaining) : "";
+
+    private void RefreshCountdown()
+    {
+        if (_displayDate != _clock.GetLocalNow().Date)
+        {
+            Refresh();
+            return;
+        }
+        var next = FormatRemaining();
+        if (RemainingText == next)
+        {
+            return;
+        }
+
+        RemainingText = next;
+        OnPropertyChanged(nameof(RemainingText));
+        OnPropertyChanged(nameof(SessionProgress));
+        CountdownChanged?.Invoke();
+    }
+
     private void PersistSettings()
     {
-        _settings.AllowClosedLid = AllowClosedLid;
-        _settings.PreventDisplaySleep = PreventDisplaySleep;
-        _settings.DurationMinutes = SelectedDurationMinutes;
-        _settings.CustomDurationMinutes = CustomDurationMinutes;
-        _settings.Language = Localization.CurrentLanguage;
-        _settings.Save();
+        _settingsWrite = SaveAsync(_settingsWrite, _settings.Snapshot());
     }
 
-    /// <summary>
-    /// Refreshes UI state when the service changes
-    /// </summary>
-    /// <param name="sender">Event source</param>
-    /// <param name="e">Event data</param>
-    private void OnKeepAwakeStateChanged(object? sender, EventArgs e) =>
-        Dispatcher.UIThread.Post(() => RefreshStatus(force: true));
-
-    /// <summary>
-    /// Updates the remaining-time countdown text
-    /// </summary>
-    private void TickCountdown()
+    /// <summary>Serialize snapshots in user action order without blocking the dispatcher on disk I/O.</summary>
+    private async Task SaveAsync(Task previous, AppSettings snapshot)
     {
-        if (!IsSessionActive || SelectedDurationMinutes <= 0)
+        await previous;
+        var success = await Task.Run(snapshot.TrySave);
+        var warning = success ? null : "message.settings";
+        if (_settingsWarning != warning && !_disposed)
         {
-            if (RemainingText.Length > 0)
-                RemainingText = string.Empty;
-            return;
-        }
-
-        var remaining = _keepAwake.RemainingTime ?? TimeSpan.Zero;
-        var text = Localization.FormatRemaining(remaining);
-        if (text == _lastRemainingKey)
-            return;
-
-        _lastRemainingKey = text;
-        RemainingText = text;
-        OnPropertyChanged(nameof(SelectedDuration));
-    }
-
-    /// <summary>
-    /// Refreshes lid status when it changes
-    /// </summary>
-    private void RefreshLidStatusOnly()
-    {
-        var lid = _keepAwake.IsLidClosed();
-        if (lid == _lastLid)
-            return;
-        _lastLid = lid;
-        LidStatusText = FormatLid(lid);
-    }
-
-    /// <summary>
-    /// Refreshes session, lid, and detail status
-    /// </summary>
-    /// <param name="force">True to refresh even when values are unchanged</param>
-    private void RefreshStatus(bool force = false)
-    {
-        var active = _keepAwake.IsActive;
-        if (force || active != _lastActive)
-        {
-            _lastActive = active;
-            IsSessionActive = active;
-            StatusText = active
-                ? Localization.T("status.active")
-                : Localization.T("status.inactive");
-        }
-
-        var lid = _keepAwake.IsLidClosed();
-        if (force || lid != _lastLid)
-        {
-            _lastLid = lid;
-            LidStatusText = FormatLid(lid);
-        }
-
-        SetError(_keepAwake.LastWarning);
-
-        if (active && SelectedDurationMinutes > 0)
-        {
-            var remaining = _keepAwake.RemainingTime ?? TimeSpan.Zero;
-            _lastRemainingKey = Localization.FormatRemaining(remaining);
-            RemainingText = _lastRemainingKey;
-        }
-        else
-        {
-            _lastRemainingKey = "";
-            RemainingText = string.Empty;
-        }
-
-        string detail;
-        if (active)
-        {
-            var parts = new List<string>(4) { Localization.T("detail.assertions") };
-            if (AllowClosedLid)
-            {
-                parts.Add(_keepAwake.IsPowerProtectActive
-                    ? Localization.T("detail.closed_lid_ok")
-                    : Localization.T("detail.closed_lid_partial"));
-            }
-
-            if (PreventDisplaySleep)
-                parts.Add(Localization.T("detail.display_awake"));
-            parts.Add(SelectedDurationMinutes > 0
-                ? string.Format(Localization.T("detail.timer"), SelectedDuration.Title)
-                : Localization.T("detail.indefinite"));
-            detail = string.Join(" · ", parts);
-        }
-        else if (string.IsNullOrEmpty(_keepAwake.LastWarning))
-        {
-            detail = Localization.T("detail.hint");
-        }
-        else
-        {
-            detail = _lastDetail;
-        }
-
-        SetDetail(detail);
-    }
-
-    /// <summary>
-    /// Rebuilds the duration list including the custom entry
-    /// </summary>
-    private void RebuildDurations()
-    {
-        Durations.Clear();
-        foreach (var minutes in PresetDurations)
-            Durations.Add(new DurationOption(minutes));
-
-        if (CustomDurationMinutes is { } custom &&
-            custom > 0 &&
-            !PresetDurations.Contains(custom))
-        {
-            Durations.Add(new DurationOption(custom));
+            _settingsWarning = warning;
+            OnPropertyChanged(nameof(ErrorText));
+            MenuChanged?.Invoke();
         }
     }
 
-    /// <summary>
-    /// Chooses the initial duration from settings
-    /// </summary>
-    /// <param name="settings">Loaded application settings</param>
-    /// <returns>Initial duration in minutes</returns>
-    private int ResolveInitialDuration(AppSettings settings)
+    public async Task<bool> CloseAsync()
     {
-        if (PresetDurations.Contains(settings.DurationMinutes) ||
-            (settings.CustomDurationMinutes is { } c && c == settings.DurationMinutes && c > 0))
-        {
-            return settings.DurationMinutes;
-        }
-
-        return 0;
+        var released = await _session.CloseAsync();
+        await _settingsWrite;
+        return released;
     }
 
-    /// <summary>
-    /// Publishes an error message when it changes
-    /// </summary>
-    /// <param name="error">Error text, or null</param>
-    private void SetError(string? error)
-    {
-        if (error == _lastError)
-            return;
-        _lastError = error;
-        ErrorText = error;
-    }
-
-    /// <summary>
-    /// Publishes detail text when it changes
-    /// </summary>
-    /// <param name="detail">Detail text</param>
-    private void SetDetail(string detail)
-    {
-        if (detail == _lastDetail)
-            return;
-        _lastDetail = detail;
-        DetailText = detail;
-    }
-
-    /// <summary>
-    /// Formats a lid-closed value for display
-    /// </summary>
-    /// <param name="lid">Lid-closed state</param>
-    /// <returns>Lid status label</returns>
-    private static string FormatLid(bool? lid) => lid switch
-    {
-        true => Localization.T("lid.closed"),
-        false => Localization.T("lid.open"),
-        null => Localization.T("lid.na"),
-    };
-
-    /// <summary>
-    /// Stops the session and releases native resources
-    /// </summary>
     public void Dispose()
     {
         if (_disposed)
+        {
             return;
+        }
+        _session.Changed -= Refresh;
+        _session.TimeChanged -= RefreshCountdown;
+        _session.Dispose();
         _disposed = true;
-        _lidTimer?.Stop();
-        _countdownTimer?.Stop();
-        _keepAwake.StateChanged -= OnKeepAwakeStateChanged;
     }
 }
