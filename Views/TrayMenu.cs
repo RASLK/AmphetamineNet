@@ -151,7 +151,7 @@ internal sealed class TrayMenu : IDisposable
     {
         var header = _tray.SessionHeader;
         _status.Header = header;
-        _icon.ToolTipText = TrayViewModel.FormatToolTip(header, _detail.Header, _notice.Header);
+        _icon.ToolTipText = _tray.FormatToolTip(header, _detail.Header, _notice.Header);
     }
 
     private void RefreshDetails()

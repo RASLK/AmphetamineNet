@@ -121,6 +121,30 @@ public sealed class PreferencesUxTests
             Assert.True(page.ActionFeedback.IsEffectivelyVisible);
             Assert.Equal(Localization.T("prefs.shortcutNoTimer"), page.ActionFeedbackText.Text);
             AssertPageFits(panel, page, "ru/no timer");
+            Assert.False(page.KeysExplanation.IsEffectivelyVisible);
+            Assert.True(page.KeysHint.IsEffectivelyVisible);
+            page.KeysHint.Text = string.Format(Localization.T("prefs.bindings"), "Ctrl+Alt+Shift+A/Ф", "Ctrl+Alt+Shift+E/У");
+            AssertPageFits(panel, page, "ru/long bindings with feedback");
+
+            Assert.True(page.StatusTab.Focus(NavigationMethod.Tab));
+            Key(panel, PhysicalKey.Enter);
+            await preferences.Operation;
+            shortcuts.Activate(GlobalShortcut.Extend);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(2, shown());
+            Assert.True(page.StatusBody.IsEffectivelyVisible);
+            Assert.True(page.PageFeedback.IsEffectivelyVisible);
+            Assert.Equal(Localization.T("prefs.shortcutNoTimer"), page.PageFeedbackText.Text);
+            AssertPageFits(panel, page, "ru/status with feedback");
+
+            Assert.True(page.SettingsTab.Focus(NavigationMethod.Tab));
+            Key(panel, PhysicalKey.Enter);
+            await preferences.Operation;
+            page.KeysSwitch.IsChecked = false;
+            await preferences.Operation;
+            Assert.True(page.KeysExplanation.IsEffectivelyVisible);
+            Assert.False(page.ActionFeedback.IsEffectivelyVisible);
+            Assert.False(page.PageFeedback.IsEffectivelyVisible);
         });
 
     private static void AssertPageFits(SessionPanel panel, PreferencesPage page, string scenario)
@@ -157,8 +181,17 @@ public sealed class PreferencesUxTests
             var shortcuts = new FakeRegistration();
             var shown = 0;
             var login = LoginStartup.ForLinux(Path.GetTempPath(), null, null);
-            await using var preferences = new DesktopPreferences(main, null, true, () => shown++, login, shortcuts.Connect);
-            var panel = new SessionPanel(main, () => { }, () => { }) { Preferences = preferences };
+            SessionPanel? panel = null;
+            await using var preferences = new DesktopPreferences(main, null, true, () =>
+            {
+                shown++;
+                Assert.NotNull(panel);
+                if (!panel.TryActivatePreferenceFeedback())
+                {
+                    panel.SetCompact(false);
+                }
+            }, login, shortcuts.Connect);
+            panel = new SessionPanel(main, () => { }, () => { }) { Preferences = preferences };
             try
             {
                 panel.AttachToTray(new PixelRect(450, 0, 22, 24), menuBarTimer: true);

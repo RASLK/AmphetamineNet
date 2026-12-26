@@ -181,11 +181,10 @@ internal sealed partial class PreferencesPage : UserControl
             Failure.Text = _state.Error is { } key ? T(key) : _main.ErrorText;
             FailureBanner.IsVisible = !string.IsNullOrEmpty(Failure.Text);
             var feedback = _state.ShortcutFeedback;
-            ActionFeedbackText.Text = feedback is null ? null : T(feedback);
-            ActionFeedbackText.Classes.Set("warning", feedback != "prefs.shortcutExtended");
-            ActionFeedback.Classes.Set("warning", feedback != "prefs.shortcutExtended");
-            ActionFeedback.Classes.Set("preference-success", feedback == "prefs.shortcutExtended");
-            ActionFeedback.IsVisible = feedback is not null;
+            // Reuse the shortcut hint's space when the bindings wrap to a second line.
+            KeysExplanation.IsVisible = feedback is null;
+            ShowFeedback(ActionFeedback, ActionFeedbackText, SettingsBody.IsVisible ? feedback : null);
+            ShowFeedback(PageFeedback, PageFeedbackText, SettingsBody.IsVisible ? null : feedback);
             if (recovery)
             {
                 var decision = _state.Recovery == MacSleepRecoveryStatus.DecisionRequired;
@@ -302,6 +301,20 @@ internal sealed partial class PreferencesPage : UserControl
         }
         MotionStatus.Text = motion ? null : T("prefs.still");
         MotionStatus.IsVisible = !motion;
+    }
+
+    private static void ShowFeedback(Border banner, TextBlock message, string? key)
+    {
+        banner.IsVisible = key is not null;
+        if (key is null)
+        {
+            return;
+        }
+        var success = key == "prefs.shortcutExtended";
+        message.Text = T(key);
+        message.Classes.Set("warning", !success);
+        banner.Classes.Set("warning", !success);
+        banner.Classes.Set("preference-success", success);
     }
 
     private static void ShowSwitch(TextBlock label, ToggleSwitch toggle, string key, string help, bool value)

@@ -76,6 +76,11 @@ public sealed class SharedPanelTests
         Assert.NotEqual(Localization.T("panel.lid_off"), panel.LidHint.Text);
         Assert.Contains("12:00", panel.SessionDetail.Text);
         Assert.Contains("23:00", panel.SessionDetail.Text);
+        var compact = tray.FormatToolTip(tray.SessionHeader, tray.Detail, new string('x', 128), windows: true);
+        Assert.Contains("12:00", compact);
+        Assert.Contains("23:00", compact);
+        Assert.Equal(127, compact.Length);
+        Assert.EndsWith("…", compact);
 
         string? published = null;
         main.CountdownChanged += () => published = tray.TrayToolTip;
@@ -104,6 +109,12 @@ public sealed class SharedPanelTests
         Assert.Contains("крышк", new TrayViewModel(test.Main).TrayToolTip);
         Assert.False(test.Main.TrayVisual.Lid);
         Assert.False(panel.LidSwitch.IsChecked);
+        await test.Main.Session.StartAsync(default, TimeSpan.FromMinutes(10));
+        var tray = new TrayViewModel(test.Main);
+        var compact = tray.FormatToolTip(tray.SessionHeader, tray.Detail, tray.Notice, windows: true);
+        Assert.Contains("крышк", compact);
+        Assert.Contains("10:00", compact);
+        Assert.InRange(compact.Length, 1, 127);
     });
 
     [Fact]
@@ -164,8 +175,10 @@ public sealed class SharedPanelTests
         Assert.False(test.Native.Held);
     });
 
-    [Fact]
-    public Task FailedAgentLidDowngradeKeepsRestoreWarningWithoutPersonalSession() => PanelTestSession.RunAsync(async () =>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task FailedAgentLidDowngradeKeepsRestoreWarningWithoutPersonalSession(bool separateTimers) => PanelTestSession.RunAsync(async () =>
     {
         var backend = new MacKeepAwakeServiceTests.FakePower { HelperInstalled = true };
         var clock = new AgentSessionsTests.ManualClock();
@@ -181,22 +194,44 @@ public sealed class SharedPanelTests
             Task<McpReply> Call(string tool, object args) => main.Agents!.HandleAsync(
                 new AgentCall(client, tool, JsonSerializer.SerializeToElement(args)), default);
 
-            var started = await Call("awake_acquire", new { requestId = Guid.NewGuid(), mode = "indefinite", lid = true });
+            var started = await Call("awake_acquire", separateTimers
+                ? new { requestId = Guid.NewGuid(), mode = "timer", minutes = 35, lid = true }
+                : new { requestId = Guid.NewGuid(), mode = "indefinite", lid = true });
             var leaseId = started.Data.GetProperty("leaseId").GetGuid();
+            Guid? screen = null;
             Assert.True(main.TrayVisual.Lid);
             try
             {
+                if (separateTimers)
+                {
+                    var export = await Call("awake_acquire", new { requestId = Guid.NewGuid(), mode = "timer", minutes = 23, display = true });
+                    screen = export.Data.GetProperty("leaseId").GetGuid();
+                }
                 backend.WriteSleep = (_, _) => true; // Accepted, but the firmware state did not change.
                 await Call("awake_update", new { leaseId, lid = false });
                 Assert.False(main.HasSession);
                 Assert.True(main.PendingLidRestore);
-                Assert.Contains(Localization.T("recovery.pending"), new TrayViewModel(main).TrayToolTip);
+                var tray = new TrayViewModel(main);
+                var warning = Localization.T("recovery.pending");
+                Assert.Contains(warning, tray.TrayToolTip);
+                var compact = tray.FormatToolTip(tray.SessionHeader, tray.Detail, tray.Notice, windows: true);
+                Assert.InRange(compact.Length, 1, 127);
+                Assert.Contains(separateTimers ? "35:00" : Localization.FormatDuration(0), compact);
+                if (separateTimers)
+                {
+                    Assert.Contains("23:00", compact);
+                }
+                Assert.Contains(warning, compact);
                 Assert.True(main.TrayVisual.Partial);
             }
             finally
             {
                 backend.WriteSleep = null;
                 await Call("awake_release", new { leaseId });
+                if (screen.HasValue)
+                {
+                    await Call("awake_release", new { leaseId = screen.Value });
+                }
             }
             Assert.False(main.PendingLidRestore);
             Assert.Null(main.ErrorText);

@@ -66,9 +66,13 @@ public sealed class TrayViewModel(MainViewModel main)
         }
     }
 
-    internal static string FormatToolTip(string header, string? detail, string? notice)
+    internal string FormatToolTip(string header, string? detail, string? notice) =>
+        FormatToolTip(header, detail, notice, OperatingSystem.IsWindows());
+
+    internal string FormatToolTip(string header, string? detail, string? notice, bool windows)
     {
-        var text = $"AmphetamineNet · {header}";
+        const string prefix = "AmphetamineNet · ";
+        var text = prefix + header;
         if (!string.IsNullOrEmpty(detail))
         {
             text += $"\n{detail}";
@@ -78,10 +82,30 @@ public sealed class TrayViewModel(MainViewModel main)
             text += $"\n{notice}";
         }
         // NOTIFYICONDATA.szTip holds 128 UTF-16 code units including its terminator.
-        if (OperatingSystem.IsWindows() && text.Length > 127)
+        if (!windows || text.Length <= 127)
         {
-            return text[..(char.IsHighSurrogate(text[125]) ? 125 : 126)] + "…";
+            return text;
         }
-        return text;
+
+        // Drop the product name first. During recovery keep actual deadlines and the
+        // warning ahead of the generic status label and the number of agent jobs.
+        var compact = text[prefix.Length..];
+        if (compact.Length > 127 && Main.ErrorText is { } warning)
+        {
+            if (Main.HasAgentJobs && Main.SharedProtection is { Active: true } shared)
+            {
+                header = shared.Computer.Text;
+            }
+            compact = $"{header}\n{warning}";
+            if (!string.IsNullOrEmpty(detail))
+            {
+                compact += $"\n{detail}";
+            }
+            if (Main.HasAgentJobs && Main.HasSession)
+            {
+                compact += $"\n{Main.PersonalTitle}";
+            }
+        }
+        return compact.Length <= 127 ? compact : compact[..(char.IsHighSurrogate(compact[125]) ? 125 : 126)] + "…";
     }
 }

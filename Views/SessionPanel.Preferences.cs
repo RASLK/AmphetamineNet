@@ -25,6 +25,21 @@ internal sealed partial class SessionPanel
         (PreferencesHost.Content as PreferencesPage)?.Refresh();
     }
 
+    // Reattaching the flyout or resetting compact mode would close the current settings tab.
+    internal bool TryActivatePreferenceFeedback()
+    {
+        if (!IsVisible || !PreferencesHost.IsVisible || Preferences?.ShortcutFeedback is null)
+        {
+            return false;
+        }
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+        Activate();
+        return true;
+    }
+
     internal void OpenPreferences()
     {
         if (Preferences == null || PreferencesHost.IsVisible)

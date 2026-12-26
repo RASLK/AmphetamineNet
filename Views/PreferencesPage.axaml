@@ -91,6 +91,10 @@
                         <StackPanel Margin="4,3,7,3" VerticalAlignment="Center">
                             <TextBlock x:Name="KeysTitle" Classes="preference-heading"/>
                             <TextBlock x:Name="KeysExplanation" Classes="hint"/>
+                            <Border x:Name="ActionFeedback" Classes="preference-alert warning" Padding="4,1" IsVisible="False">
+                                <TextBlock x:Name="ActionFeedbackText" FontSize="12" TextWrapping="Wrap"
+                                           AutomationProperties.LiveSetting="Polite"/>
+                            </Border>
                         </StackPanel>
                         <ToggleSwitch x:Name="KeysSwitch" Grid.Column="1" Classes="preference-toggle" OnContent="" OffContent=""/>
                     </Grid>
@@ -154,8 +158,8 @@
             <Button x:Name="Leave" Classes="panel"/>
             <Button x:Name="Quit" Classes="panel quiet"/>
         </StackPanel>
-        <Border x:Name="ActionFeedback" Classes="preference-alert warning" IsVisible="False">
-            <TextBlock x:Name="ActionFeedbackText" FontSize="12" TextWrapping="Wrap"
+        <Border x:Name="PageFeedback" Classes="preference-alert warning" IsVisible="False">
+            <TextBlock x:Name="PageFeedbackText" FontSize="12" TextWrapping="Wrap"
                        AutomationProperties.LiveSetting="Polite"/>
         </Border>
         <Border x:Name="FailureBanner" Classes="preference-alert error" IsVisible="False">

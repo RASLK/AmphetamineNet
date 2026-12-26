@@ -67,7 +67,7 @@ public partial class App : Application
                 DataContext = _main;
                 _statusItem = OperatingSystem.IsMacOS() ? MacStatusItem.TryCreate(ToggleFlyout, OnStatusAppearance) : null;
                 _preferences = new DesktopPreferences(_main, provider as MacKeepAwakeService,
-                    _statusItem != null, () => ShowPanel());
+                    _statusItem != null, ShowShortcutPanel);
                 _preferences.ShortcutSucceeded += OnShortcutSucceeded;
                 _main.BlockStartup(recovery != null &&
                     (!recovery.IsCompletedSuccessfully || recovery.Result != MacSleepRecoveryStatus.None));
@@ -372,6 +372,15 @@ public partial class App : Application
             ReturnToMenuBar();
         };
         return panel;
+    }
+
+    private void ShowShortcutPanel()
+    {
+        if (!_exiting && _custom is null && _panel?.TryActivatePreferenceFeedback() == true)
+        {
+            return;
+        }
+        ShowPanel();
     }
 
     private void ShowPanel(bool compact = false, bool appearance = false)
