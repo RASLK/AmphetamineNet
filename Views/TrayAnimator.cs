@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Avalonia;
 using Avalonia.Styling;
 using Avalonia.Threading;
@@ -15,7 +14,10 @@ internal sealed class TrayAnimator : IDisposable
     private readonly Action<TrayFrame> _show;
     private readonly bool _native;
     private readonly DispatcherTimer _timer = new(DispatcherPriority.Background);
-    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly TimeProvider _clock;
+    private readonly long _started;
+    private double Elapsed => _clock.GetElapsedTime(_started).TotalSeconds;
+    private readonly TrayPower _power;
     private TrayFrame _still;
     private double _hover;
     private double _lastTick;
@@ -29,13 +31,17 @@ internal sealed class TrayAnimator : IDisposable
     private bool _disposed;
 
     internal TrayFrame? Current { get; private set; }
+    internal bool IsSavingPower { get; private set; }
     internal event Action<TrayFrame>? FrameChanged;
 
-    internal TrayAnimator(MainViewModel main, Action<TrayFrame> show, bool native)
+    internal TrayAnimator(MainViewModel main, Action<TrayFrame> show, bool native, TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
+        _started = _clock.GetTimestamp();
         _main = main;
         _show = show;
         _native = native;
+        _power = new(main.ReadPower);
         _timer.Tick += Tick;
         _main.MenuChanged += Refresh;
         _main.CountdownChanged += Refresh;
@@ -60,7 +66,7 @@ internal sealed class TrayAnimator : IDisposable
     private void Refresh()
     {
         var next = Snapshot(_main);
-        var now = _clock.Elapsed.TotalSeconds;
+        var now = Elapsed;
         if (_native)
         {
             // Only visible digits take space away from the landscape.
@@ -112,7 +118,7 @@ internal sealed class TrayAnimator : IDisposable
         if (_inside != inside && !_disposed)
         {
             _inside = inside;
-            _lastTick = _clock.Elapsed.TotalSeconds;
+            _lastTick = Elapsed;
             Paint();
         }
     }
@@ -126,7 +132,7 @@ internal sealed class TrayAnimator : IDisposable
             return;
         }
 
-        var now = _clock.Elapsed.TotalSeconds;
+        var now = Elapsed;
         var motion = _main.MotionEnabled;
         var delta = (now - _lastTick) / .20;
         _lastTick = now;
@@ -168,10 +174,15 @@ internal sealed class TrayAnimator : IDisposable
             }
         }
         var waitingForPending = pendingDelay > 0;
-        var transitioning = _hover != (_inside ? 1 : 0) || _lid.HasValue || _light.HasValue || waitingForPending;
+        var transitioning = _hover != (_inside ? 1 : 0) || _lid.HasValue || _light.HasValue ||
+            _extension.HasValue || waitingForPending;
+        // The visible panel shares these frames. Keep full motion there, on hover,
+        // and while providing feedback for a change to the session.
+        IsSavingPower = motion && basis.Pulses && basis.Visual.Mark != TrayMark.Pending &&
+            !transitioning && !_inside && FrameChanged is null && _power.IsOnBattery(now);
         if (waitingForPending || (motion && (basis.Pulses || transitioning)))
         {
-            var interval = motion ? NextTick(basis, phase, transitioning || _extension.HasValue)
+            var interval = motion ? NextTick(basis, phase, transitioning, _lid.HasValue, IsSavingPower)
                 : TimeSpan.FromSeconds(Math.Max(.001, pendingDelay));
             if (_timer.Interval != interval)
             {
@@ -206,10 +217,10 @@ internal sealed class TrayAnimator : IDisposable
         return -1;
     }
 
-    private TimeSpan NextTick(TrayFrame basis, double now, bool transitioning)
+    internal static TimeSpan NextTick(TrayFrame basis, double seconds, bool transitioning, bool lidTurning, bool battery)
     {
         // Only a turning lid needs the extra samples around the edge-on pose.
-        if (_lid.HasValue)
+        if (lidTurning)
         {
             return TimeSpan.FromMilliseconds(16);
         }
@@ -217,12 +228,13 @@ internal sealed class TrayAnimator : IDisposable
         {
             return TimeSpan.FromMilliseconds(basis.Scene >= 0 ? 22 : 25);
         }
+        var pending = basis.Visual.Mark == TrayMark.Pending;
+        var savePower = battery && !pending;
         if (basis.Scene >= 0)
         {
-            return TimeSpan.FromSeconds(basis.LoopDuration / TrayFrame.SceneFrames);
+            return TimeSpan.FromSeconds(basis.LoopDuration / TrayFrame.SceneFrames * (savePower ? 2 : 1));
         }
-        var pending = basis.Visual.Mark == TrayMark.Pending;
-        var phase = now % TrayFrame.Period;
+        var phase = seconds % TrayFrame.Period;
         if (!pending && phase >= TrayFrame.Breath)
         {
             // Sleep through the quiet part of the loop. State changes and pointer events wake us directly.
@@ -231,12 +243,13 @@ internal sealed class TrayAnimator : IDisposable
             return TimeSpan.FromSeconds(TrayFrame.Period - phase + .05);
         }
         // Portable hosts re-encode or publish each frame.
-        return TimeSpan.FromMilliseconds(500);
+        return TimeSpan.FromMilliseconds(savePower ? 750 : 500);
     }
 
     public void Dispose()
     {
         _disposed = true;
+        IsSavingPower = false;
         FrameChanged = null;
         _timer.Stop();
         _timer.Tick -= Tick;

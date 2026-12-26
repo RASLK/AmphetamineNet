@@ -104,8 +104,9 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     }
     public bool IsSessionActive => _session.IsActive;
     public bool IsTimedSession => IsSessionActive && _session.EndsAt.HasValue;
-    public bool IsBusy => _session.Busy;
+    public bool IsBusy => _session.Busy || StartupBlocked;
     public bool IsPartial => _session.Partial;
+    internal bool PendingLidRestore => _session.PendingLidRestore;
     public bool CanCancel => _session.Phase is SessionPhase.Starting or SessionPhase.Updating && !_session.Cancelling;
     internal string CancelText => Localization.T(IsSessionActive ? "panel.stop_pending" : "panel.cancel");
     public bool NeedsRecovery => _session.Phase == SessionPhase.Recovery;
@@ -119,6 +120,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     internal bool LidChecked => IsSessionActive ? EffectiveLid : AllowClosedLid;
     internal TrayVisual TrayVisual => _session.Phase switch
     {
+        _ when StartupBlocked => new(TrayMark.Recovery),
         SessionPhase.Starting or SessionPhase.Stopping or SessionPhase.Updating => new(TrayMark.Pending),
         SessionPhase.Recovery => new(TrayMark.Recovery),
         SessionPhase.Failed => new(TrayMark.Failed),
@@ -130,7 +132,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public double? SessionProgress => _session.Progress;
     public string RemainingText { get; private set; } = string.Empty;
 
-    public string StatusText => Localization.T(_session.Cancelling ? "status.cancelling" : _session.Phase switch
+    public string StatusText => Localization.T(StartupBlocked ? "status.restore" : _session.Cancelling ? "status.cancelling" : _session.Phase switch
     {
         SessionPhase.Starting => "status.starting",
         SessionPhase.Updating => "status.updating",
@@ -162,6 +164,10 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     {
         get
         {
+            if (PendingLidRestore && IsSessionActive)
+            {
+                return Localization.T("recovery.pending");
+            }
             if (NeedsRecovery)
             {
                 return Localization.T("message.restore");
@@ -346,7 +352,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
-    public Task StartConfiguredSessionAsync() => _settings.StartWithSession ? StartAsync() : Task.CompletedTask;
+    public Task StartConfiguredSessionAsync() => _settings.StartWithSession && CanStart ? StartAsync() : Task.CompletedTask;
 
     public Task SetCustomDurationAndStartAsync(int minutes) =>
         minutes is >= 1 and <= 1440 ? SelectAndStartAsync(minutes, fromEditor: true) : Task.CompletedTask;
@@ -396,7 +402,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private Task KeepAppliedAsync()
     {
-        if (!IsPartial || !CanChangeOptions)
+        if (!IsPartial || !CanChangeOptions || PendingLidRestore)
         {
             return Task.CompletedTask;
         }

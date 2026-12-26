@@ -48,7 +48,7 @@ internal static class SessionSources
 
     internal static bool? DecodeWindowsPower(int status) => status switch { 0 => false, 1 => true, _ => null };
 
-    internal static bool? DecodeMacPower(string? status) => status switch
+    internal static bool? DecodeMacPower(ReadOnlySpan<char> status) => status switch
     {
         "AC Power" => true,
         "Battery Power" or "UPS Power" => false,
@@ -66,9 +66,21 @@ internal static class SessionSources
         try
         {
             nint source = IOPSGetProvidingPowerSourceType(snapshot);
-            var value = new byte[32];
-            return source != 0 && CFStringGetCString(source, value, value.Length, IoKitNative.kCFStringEncodingUTF8)
-                ? DecodeMacPower(ReadName(value)) : null;
+            Span<byte> value = stackalloc byte[32];
+            if (source == 0 || !CFStringGetCString(source, ref value[0], value.Length, IoKitNative.kCFStringEncodingUTF8))
+            {
+                return null;
+            }
+
+            int length = value.IndexOf((byte)0);
+            if (length < 0)
+            {
+                return null;
+            }
+
+            Span<char> status = stackalloc char[32];
+            int written = Encoding.UTF8.GetChars(value[..length], status);
+            return DecodeMacPower(status[..written]);
         }
         finally
         {
@@ -458,7 +470,7 @@ internal static class SessionSources
 
     [DllImport(CoreFoundation)]
     [return: MarshalAs(UnmanagedType.I1)]
-    private static extern bool CFStringGetCString(nint value, [Out] byte[] buffer, nint size, uint encoding);
+    private static extern bool CFStringGetCString(nint value, ref byte buffer, nint size, uint encoding);
 
     [DllImport(LibProc)]
     private static extern int proc_listallpids([Out] int[]? buffer, int size);

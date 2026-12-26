@@ -90,7 +90,8 @@ jobs:
             foreach ($file in 'AmphetamineNet','libcoreclr.so','libSkiaSharp.so','libHarfBuzzSharp.so') {
               if (!(Test-Path "$out/$file")) { throw "Missing $file" }
             }
-            chmod +x "$out/AmphetamineNet"
+            Copy-Item -LiteralPath 'packaging/linux/install-desktop.sh' -Destination "$out/install-desktop.sh"
+            chmod +x "$out/AmphetamineNet" "$out/install-desktop.sh"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             $archive = "$name.tar.gz"
             tar -czf "dist/$archive" -C publish AmphetamineNet

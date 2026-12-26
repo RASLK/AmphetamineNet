@@ -62,7 +62,7 @@ internal sealed partial class SessionPanel : Window
         CancelSession.Command = main.CancelCommand;
         CustomDuration.Click += (_, _) =>
         {
-            if (main.CanStart || _restart)
+            if (CanChooseDuration)
             {
                 if (IsFlyout)
                 {
@@ -112,10 +112,11 @@ internal sealed partial class SessionPanel : Window
             }
         };
 
+        SetupPreferences();
         AddHandler(KeyDownEvent, OnPanelKeyDown, RoutingStrategies.Tunnel);
     }
 
-    private static void EnableRowTap(Grid row, ToggleSwitch toggle)
+    internal static void EnableRowTap(Grid row, ToggleSwitch toggle)
     {
         row.Tapped += (_, e) =>
         {
@@ -140,7 +141,7 @@ internal sealed partial class SessionPanel : Window
         {
             app.ActualThemeVariantChanged += OnSystemThemeChanged;
         }
-        if (TrayAnimation is not null)
+        if (TrayAnimation is not null && WindowState != WindowState.Minimized)
         {
             TrayAnimation.FrameChanged += ShowTrayFrame;
             RefreshPreview();
@@ -150,12 +151,17 @@ internal sealed partial class SessionPanel : Window
         {
             RefreshLanguage();
         }
+        if (Preferences is { Recovery: not MacSleepRecoveryStatus.None })
+        {
+            OpenPreferences();
+        }
         base.OnOpened(e);
         StartTransition(IsFlyout && _screenScale > 0 ? FlyoutRoot : Contents);
     }
 
     private void DetachPanel()
     {
+        ClosePreferences();
         _main.MenuChanged -= RefreshState;
         _main.CountdownChanged -= RefreshCountdown;
         _main.AppearanceChanged -= ApplyAppearance;
@@ -196,6 +202,10 @@ internal sealed partial class SessionPanel : Window
 
     private void OnPanelKeyDown(object? sender, KeyEventArgs e)
     {
+        if (HandlePreferencesKey(e))
+        {
+            return;
+        }
         if (e.Key != Key.Escape || LanguagePicker.IsDropDownOpen)
         {
             return;
@@ -250,6 +260,7 @@ internal sealed partial class SessionPanel : Window
 
     private void RefreshLanguage()
     {
+        RefreshPreferencesLanguage();
         _language = Localization.CurrentLanguage;
         FlowDirection = CultureInfo.CurrentUICulture.TextInfo.IsRightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
         foreach (var button in new[] { Start15, Start30, Start60, StartIndefinite, Start5, Start120, Start300, Start480 })
@@ -310,6 +321,10 @@ internal sealed partial class SessionPanel : Window
         {
             StartTransition(Contents);
         }
+        if (!_main.StartupBlocked)
+        {
+            ClosePreferences();
+        }
         AppearancePage.IsVisible = false;
         _compact = compact && _main.IsSessionActive && !_main.IsPartial && !_main.IsBusy;
         RefreshState();
@@ -318,7 +333,7 @@ internal sealed partial class SessionPanel : Window
     private void RefreshLayout()
     {
         var canPin = _main.IsSessionActive && !_main.IsPartial && !_main.IsBusy;
-        var appearance = AppearancePage.IsVisible;
+        var appearance = AppearancePage.IsVisible || PreferencesHost.IsVisible;
         // A successful tray toggle goes through Updating. Retain the requested
         // layout while waiting, but let any system authorization sheet come first.
         _compact &= _main.IsSessionActive && !_main.IsPartial;
@@ -371,7 +386,8 @@ internal sealed partial class SessionPanel : Window
 
     private void RefreshState()
     {
-        if (!_main.IsSessionActive || _main.IsBusy || _compact || _main.IsPartial)
+        // Updating an option keeps the active session and the editor's draft.
+        if (!_main.IsSessionActive || _compact || _main.IsPartial || _main.Session.Cancelling)
         {
             _restart = false;
         }
@@ -555,7 +571,7 @@ internal sealed partial class SessionPanel : Window
     private void RefreshActions()
     {
         RefreshModes();
-        QuickActions.IsEnabled = _main.CanStart || _restart;
+        QuickActions.IsEnabled = StartTime.IsEnabled = CanChooseDuration;
         AppearanceButton.IsEnabled = !_main.IsBusy;
         ExtendSession.IsVisible = _main.CanExtend;
         StopSession.IsVisible = _main.HasSession && !_main.IsBusy;
@@ -567,7 +583,7 @@ internal sealed partial class SessionPanel : Window
         CancelSession.IsVisible = _main.CanCancel;
         CancelText.Text = _main.CancelText;
         RetryActions.IsVisible = RetrySession.IsVisible = _main.CanRetry;
-        KeepApplied.IsVisible = _main.CanRetry && _main.IsPartial;
+        KeepApplied.IsVisible = _main.CanRetry && _main.IsPartial && !_main.PendingLidRestore;
         RetryText.Text = Localization.T(_main.NeedsRecovery ? "panel.recover" : "panel.retry");
         SessionActions.IsVisible = ActiveActions.IsVisible || CancelSession.IsVisible || RetrySession.IsVisible;
     }

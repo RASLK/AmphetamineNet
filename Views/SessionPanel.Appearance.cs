@@ -244,6 +244,14 @@ internal sealed partial class SessionPanel
 
     internal void ShowAppearance(bool open)
     {
+        if (open && _main.StartupBlocked)
+        {
+            return;
+        }
+        if (open)
+        {
+            ClosePreferences();
+        }
         var navigation = open && AppearanceButton.Classes.Contains(":focus-visible")
             ? NavigationMethod.Tab : NavigationMethod.Unspecified;
         AppearancePage.IsVisible = open;
@@ -351,6 +359,14 @@ internal sealed partial class SessionPanel
 
     private void OnWindowChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
     {
+        if (e.Property == WindowStateProperty && TrayAnimation != null)
+        {
+            TrayAnimation.FrameChanged -= ShowTrayFrame;
+            if (WindowState != WindowState.Minimized)
+            {
+                TrayAnimation.FrameChanged += ShowTrayFrame;
+            }
+        }
         if (e.Property == ActualThemeVariantProperty || e.Property == WindowStateProperty)
         {
             RefreshPreview();

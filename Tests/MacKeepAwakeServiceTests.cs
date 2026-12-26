@@ -66,7 +66,7 @@ public sealed class MacKeepAwakeServiceTests
         }
 
         var clock = new ManualClock();
-        using var provider = new MacKeepAwakeService(power, clock);
+        using var provider = new MacKeepAwakeService(power, clock, new MemoryJournal());
         Assert.True(provider.Apply(WithClosedLid, default).ClosedLid);
         clock.Current.FireQueuedCallback();
         provider.Release();
@@ -237,6 +237,217 @@ public sealed class MacKeepAwakeServiceTests
         Assert.Equal(1, power.AuthorizationAttempts);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task DisablingLidProtectionRetriesRestoreAndKeepsTheOriginalSession(int failedAttempts)
+    {
+        var requiresManualRetry = failedAttempts == 2;
+        var power = new FakePower();
+        var clock = new ManualClock();
+        var journal = new MemoryJournal();
+        var provider = new MacKeepAwakeService(power, clock, journal);
+        using var session = new AwakeSession(provider, clock, action => action());
+        await session.StartAsync(WithClosedLid, TimeSpan.FromMinutes(5));
+        var expectedDeadline = session.EndsAt;
+        var assertionIds = power.Assertions.Keys.ToArray();
+        clock.Advance(TimeSpan.FromMinutes(1));
+
+        power.WriteSleep = (disable, _) =>
+        {
+            if (failedAttempts-- <= 0)
+            {
+                power.SleepState = new(disable, disable);
+            }
+
+            return true; // An exit code of zero is not confirmation from the OS.
+        };
+        await session.UpdateAsync(SystemOnly);
+
+        Assert.Equal(SessionPhase.Active, session.Phase);
+        Assert.Equal(expectedDeadline, session.EndsAt);
+        Assert.Equal(TimeSpan.FromMinutes(4), session.Remaining);
+        Assert.Equal(assertionIds, power.Assertions.Keys);
+        Assert.Equal(new[] { true, false, false }, power.SleepWrites);
+        if (requiresManualRetry)
+        {
+            Assert.True(provider.HasPendingClosedLidRestore);
+            Assert.True(session.Partial);
+            Assert.Equal(MacSleepRecoveryEntry.Settled, journal.Read());
+            await session.UpdateAsync(SystemOnly);
+        }
+
+        Assert.False(provider.HasPendingClosedLidRestore);
+        Assert.False(session.Partial);
+        Assert.Equal(expectedDeadline, session.EndsAt);
+        Assert.Equal(assertionIds, power.Assertions.Keys);
+        Assert.Equal(new MacSleepState(false, false), power.SleepState);
+        Assert.Equal(MacSleepRecoveryEntry.None, journal.Read());
+        Assert.Equal(1, power.AuthorizationAttempts);
+    }
+
+    [Fact]
+    public void RestartNeverWritesUntilTheUserChoosesRecoveryAndRetainsUnconfirmedRecovery()
+    {
+        var directory = Directory.CreateTempSubdirectory("mac-sleep-recovery-test-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "storage", "recovery");
+            var journal = new MacSleepRecoveryJournal(path);
+            var power = new FakePower
+            {
+                BeforeSleepCommand = () => Assert.Equal(MacSleepRecoveryEntry.Prepared,
+                    new MacSleepRecoveryJournal(path).Read()),
+            };
+            // Model a forced exit by abandoning the provider without invoking Release or Dispose.
+            var first = new MacKeepAwakeService(power, new ManualClock(), journal);
+            Assert.True(first.Apply(WithClosedLid, default).ClosedLid);
+            Assert.Equal(MacSleepRecoveryEntry.Settled, new MacSleepRecoveryJournal(path).Read());
+            power.Assertions.Clear();
+            power.BeforeSleepCommand = null;
+
+            using var second = new MacKeepAwakeService(power, new ManualClock(), new MacSleepRecoveryJournal(path));
+            Assert.Equal(MacSleepRecoveryStatus.DecisionRequired, second.CheckSleepRecovery());
+            Assert.False(second.Apply(WithClosedLid, default).ClosedLid);
+            Assert.Equal(new[] { true }, power.SleepWrites);
+
+            power.WriteSleep = (_, _) => true;
+            Assert.Equal(MacSleepRecoveryStatus.Unavailable, second.ResolveSleepRecovery(restoreSleep: true));
+            Assert.Equal(MacSleepRecoveryEntry.Settled, journal.Read());
+
+            power.WriteSleep = null;
+            Assert.Equal(MacSleepRecoveryStatus.None, second.ResolveSleepRecovery(restoreSleep: true));
+            Assert.Equal(new MacSleepState(false, false), power.SleepState);
+            Assert.Equal(MacSleepRecoveryEntry.None, journal.Read());
+            Assert.Equal(new[] { true, false, false }, power.SleepWrites);
+            Assert.Equal(1, power.AuthorizationAttempts);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("Prepared")]
+    [InlineData("Settled")]
+    [InlineData("Invalid")]
+    public void LeavingASuspiciousSettingPersistsTheChoiceWithoutTouchingTheSystem(string entryName)
+    {
+        var entry = Enum.Parse<MacSleepRecoveryEntry>(entryName);
+        var power = new FakePower { SleepState = new(true, true) };
+        var journal = new MemoryJournal();
+        journal.Save(entry);
+        using (var provider = new MacKeepAwakeService(power, new ManualClock(), journal))
+        {
+            Assert.Equal(entry == MacSleepRecoveryEntry.Invalid
+                    ? MacSleepRecoveryStatus.Unavailable : MacSleepRecoveryStatus.DecisionRequired,
+                provider.CheckSleepRecovery());
+            if (entry == MacSleepRecoveryEntry.Invalid)
+            {
+                Assert.Equal(MacSleepRecoveryStatus.Unavailable, provider.ResolveSleepRecovery(restoreSleep: true));
+            }
+            Assert.Equal(MacSleepRecoveryStatus.None, provider.ResolveSleepRecovery(restoreSleep: false));
+        }
+
+        var reads = power.SleepReads;
+        using var restarted = new MacKeepAwakeService(power, new ManualClock(), journal);
+        Assert.Equal(MacSleepRecoveryStatus.None, restarted.CheckSleepRecovery());
+        Assert.Equal(reads, power.SleepReads);
+        Assert.Equal(MacSleepRecoveryEntry.LeftUnchanged, journal.Read());
+        Assert.Equal(new MacSleepState(true, true), power.SleepState);
+        Assert.Empty(power.SleepWrites);
+        Assert.Equal(0, power.AuthorizationAttempts);
+    }
+
+    [Fact]
+    public void LeavingAnUnreadableJournalNeverRequiresReadingTheOldRecordOrWritingSleep()
+    {
+        var journal = new MemoryJournal { ReadError = true };
+        var power = new FakePower();
+        using var provider = new MacKeepAwakeService(power, new ManualClock(), journal);
+        Assert.Equal(MacSleepRecoveryStatus.Unavailable, provider.CheckSleepRecovery());
+        Assert.Equal(MacSleepRecoveryStatus.None, provider.ResolveSleepRecovery(false));
+        journal.ReadError = false;
+        Assert.Equal(MacSleepRecoveryEntry.LeftUnchanged, journal.Read());
+        Assert.Empty(power.SleepWrites);
+    }
+
+    [Fact]
+    public void MissingJournalSkipsSystemReadAndUnwritableJournalPreventsGlobalChange()
+    {
+        var power = new FakePower();
+        var journal = new MemoryJournal { SaveError = true };
+        using var provider = new MacKeepAwakeService(power, new ManualClock(), journal);
+        Assert.Equal(MacSleepRecoveryStatus.None, provider.CheckSleepRecovery());
+        Assert.Equal(0, power.SleepReads);
+
+        Assert.False(provider.Apply(WithClosedLid, default).ClosedLid);
+        Assert.Empty(power.SleepWrites);
+        Assert.Empty(power.ClamshellWrites);
+        Assert.Equal(2, power.Assertions.Count);
+    }
+
+    [Fact]
+    public void CorruptJournalRequiresAnExplicitChoiceAndCanBeLeftWithoutAnOsWrite()
+    {
+        var directory = Directory.CreateTempSubdirectory("mac-sleep-recovery-test-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "recovery");
+            File.WriteAllText(path, "v1:settled");
+            var power = new FakePower { SleepState = new(true, true) };
+            using var provider = new MacKeepAwakeService(power, new ManualClock(), new MacSleepRecoveryJournal(path));
+
+            Assert.Equal(MacSleepRecoveryStatus.Unavailable, provider.CheckSleepRecovery());
+            Assert.Equal(MacSleepRecoveryStatus.Unavailable, provider.ResolveSleepRecovery(restoreSleep: true));
+            Assert.Equal("v1:settled", File.ReadAllText(path));
+            Assert.Equal(MacSleepRecoveryStatus.None, provider.ResolveSleepRecovery(restoreSleep: false));
+            Assert.Equal(MacSleepRecoveryEntry.LeftUnchanged, new MacSleepRecoveryJournal(path).Read());
+            Assert.Equal(0, power.SleepReads);
+            Assert.Empty(power.SleepWrites);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void InterruptedCommandIntentIsRetainedWhenTheSystemStillReportsSleepEnabled()
+    {
+        var power = new FakePower();
+        var journal = new MemoryJournal();
+        journal.Save(MacSleepRecoveryEntry.Prepared);
+        using var provider = new MacKeepAwakeService(power, new ManualClock(), journal);
+        Assert.Equal(MacSleepRecoveryStatus.Interrupted, provider.CheckSleepRecovery());
+        Assert.Equal(MacSleepRecoveryStatus.Unavailable, provider.ResolveSleepRecovery(restoreSleep: true));
+        Assert.Equal(MacSleepRecoveryEntry.Prepared, journal.Read());
+        power.SleepState = new(null, true);
+        Assert.Equal(MacSleepRecoveryStatus.Unavailable, provider.ResolveSleepRecovery(restoreSleep: true));
+        Assert.Equal(MacSleepRecoveryEntry.Prepared, journal.Read());
+        Assert.Empty(power.SleepWrites);
+
+        power.SleepState = new(true, true);
+        Assert.Equal(MacSleepRecoveryStatus.None, provider.ResolveSleepRecovery(restoreSleep: true));
+        Assert.Equal(MacSleepRecoveryEntry.None, journal.Read());
+        Assert.Equal(new[] { false }, power.SleepWrites);
+        Assert.Equal(0, power.AuthorizationAttempts);
+    }
+
+    [Fact]
+    public void ConfirmedEnabledStateClearsASettledJournalWithoutAWriteToTheSystem()
+    {
+        var power = new FakePower();
+        var journal = new MemoryJournal();
+        journal.Save(MacSleepRecoveryEntry.Settled);
+        using var provider = new MacKeepAwakeService(power, new ManualClock(), journal);
+        Assert.Equal(MacSleepRecoveryStatus.None, provider.CheckSleepRecovery());
+        Assert.Equal(MacSleepRecoveryEntry.None, journal.Read());
+        Assert.Empty(power.SleepWrites);
+        Assert.Equal(0, power.AuthorizationAttempts);
+    }
+
     [Fact]
     public void FailedClamshellRestoreKeepsTheRequestForRetryAndStillRestoresPmset()
     {
@@ -284,7 +495,7 @@ public sealed class MacKeepAwakeServiceTests
     {
         var power = new FakePower();
         var clock = new ManualClock();
-        using var provider = new MacKeepAwakeService(power, clock);
+        using var provider = new MacKeepAwakeService(power, clock, new MemoryJournal());
         Assert.True(provider.Apply(WithClosedLid, default).ClosedLid);
         var previousTimer = clock.Current;
         provider.Release();
@@ -304,7 +515,7 @@ public sealed class MacKeepAwakeServiceTests
     {
         var power = new FakePower();
         var clock = new ManualClock();
-        using var provider = new MacKeepAwakeService(power, clock);
+        using var provider = new MacKeepAwakeService(power, clock, new MemoryJournal());
         Assert.True(provider.Apply(WithClosedLid, default).ClosedLid);
         power.SleepState = new(false, false);
         using var entered = new ManualResetEventSlim();
@@ -334,7 +545,7 @@ public sealed class MacKeepAwakeServiceTests
     {
         var power = new FakePower();
         var clock = new ManualClock();
-        using var provider = new MacKeepAwakeService(power, clock);
+        using var provider = new MacKeepAwakeService(power, clock, new MemoryJournal());
         var losses = 0;
         provider.ProtectionLost += (_, _) => losses++;
         Assert.True(provider.Apply(WithClosedLid, default).ClosedLid);
@@ -357,7 +568,7 @@ public sealed class MacKeepAwakeServiceTests
     {
         var power = new FakePower { SleepState = new(true, true) };
         var clock = new ManualClock();
-        using var provider = new MacKeepAwakeService(power, clock);
+        using var provider = new MacKeepAwakeService(power, clock, new MemoryJournal());
         Assert.True(provider.Apply(WithClosedLid, default).ClosedLid);
         power.SleepState = new(false, false);
 
@@ -374,7 +585,7 @@ public sealed class MacKeepAwakeServiceTests
     {
         var power = new FakePower();
         var clock = new ManualClock();
-        using var provider = new MacKeepAwakeService(power, clock);
+        using var provider = new MacKeepAwakeService(power, clock, new MemoryJournal());
         Assert.True(provider.Apply(WithClosedLid, default).ClosedLid);
         power.SleepState = new(false, false);
         power.WriteSleep = (_, _) =>
@@ -395,9 +606,29 @@ public sealed class MacKeepAwakeServiceTests
         Assert.Equal(new MacSleepState(false, false), power.SleepState);
     }
 
-    private static MacKeepAwakeService CreateProvider(FakePower power) => new(power, new ManualClock());
+    private static MacKeepAwakeService CreateProvider(FakePower power) => new(power, new ManualClock(), new MemoryJournal());
 
-    private sealed class FakePower : IMacPowerBackend
+    internal sealed class MemoryJournal : IMacSleepRecoveryJournal
+    {
+        private MacSleepRecoveryEntry _entry;
+        public bool SaveError { get; init; }
+
+        public bool ReadError { get; set; }
+        public MacSleepRecoveryEntry Read() => ReadError ? throw new UnauthorizedAccessException() : _entry;
+        public void Save(MacSleepRecoveryEntry entry)
+        {
+            if (SaveError)
+            {
+                throw new IOException("Cannot save the journal.");
+            }
+
+            _entry = entry;
+        }
+
+        public void Remove() => _entry = MacSleepRecoveryEntry.None;
+    }
+
+    internal sealed class FakePower : IMacPowerBackend
     {
         public bool IsSupported => true;
         public Dictionary<uint, string> Assertions { get; } = [];
@@ -406,6 +637,7 @@ public sealed class MacKeepAwakeServiceTests
         public int CreateAttempts { get; private set; }
         public int AuthorizationAttempts { get; private set; }
         public int CloseCalls { get; private set; }
+        public int SleepReads { get; private set; }
         public string? RejectAssertion { get; set; }
         public MacSleepState SleepState { get; set; } = new(false, false);
         public bool HasPendingCommand { get; set; }
@@ -428,12 +660,16 @@ public sealed class MacKeepAwakeServiceTests
 
         public void ReleaseAssertion(uint id) => Assert.True(Assertions.Remove(id));
         public bool? ReadLidClosed() => false;
-        public MacSleepState ReadSleepState() => SleepState;
+        public MacSleepState ReadSleepState()
+        {
+            SleepReads++;
+            return SleepState;
+        }
 
         public MacSleepState ReadSleepState(bool expectedDisabled, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return SleepState;
+            return ReadSleepState();
         }
 
         public bool TrySetClamshellProtection(bool disable, CancellationToken cancellationToken)
@@ -486,7 +722,10 @@ public sealed class MacKeepAwakeServiceTests
 
     private sealed class ManualClock : TimeProvider
     {
+        private DateTimeOffset _time = DateTimeOffset.UnixEpoch;
         public ManualTimer Current { get; private set; } = null!;
+        public override DateTimeOffset GetUtcNow() => _time;
+        public void Advance(TimeSpan elapsed) => _time += elapsed;
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {

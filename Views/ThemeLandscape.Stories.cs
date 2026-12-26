@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
 
@@ -70,6 +71,36 @@ internal sealed partial class ThemeLandscape
         }
     }
 
+    // The valley and viaduct keep their recorded vectors between frames. The viaduct
+    // moves as a single visual, so its repeated arches are only recorded on invalidation.
+    private sealed class RailLayers : Panel
+    {
+        private readonly TranslateTransform _offset = new();
+        private readonly RailLayer _train;
+        private double? _elapsed;
+        private double _phase;
+
+        internal RailLayers(Rail rail)
+        {
+            _train = new RailLayer(context => rail.DrawTrain(context, _elapsed, _phase));
+            Children.Add(new RailLayer(rail.DrawViaduct) { RenderTransform = _offset });
+            Children.Add(_train);
+        }
+
+        internal void SetFrame(double? elapsed, double phase)
+        {
+            _offset.X = Rail.ViaductOffset(phase);
+            _elapsed = elapsed;
+            _phase = phase;
+            _train.InvalidateVisual();
+        }
+
+        private sealed class RailLayer(Action<DrawingContext> draw) : Control
+        {
+            public override void Render(DrawingContext context) => draw(context);
+        }
+    }
+
     private sealed class Rail : Scene
     {
         private readonly IBrush _steam = Glow(0xC6FAD2AA, 0x00FAD2AA);
@@ -115,11 +146,14 @@ internal sealed partial class ThemeLandscape
 
         private static readonly double[] Axles = [-68, -49, -30, -15, 1, 14];
 
-        public override void Draw(DrawingContext context, double? elapsed, double phase)
+        public override void Draw(DrawingContext context, double? elapsed, double phase) => _valley.Draw(context);
+        internal void DrawViaduct(DrawingContext context) => _viaduct.Draw(context);
+
+        // Follow the engine. Fourteen spans travel past in eighteen wheel revolutions.
+        internal static double ViaductOffset(double phase) => -ArchWidth * Fraction(phase / Math.Tau * 14);
+
+        internal void DrawTrain(DrawingContext context, double? elapsed, double phase)
         {
-            _valley.Draw(context);
-            // Follow the engine. Fourteen spans travel past in eighteen wheel revolutions.
-            DrawAt(context, _viaduct, -ArchWidth * Fraction(phase / Math.Tau * 14), 0);
             var x = 148 + 33 * (elapsed ?? .56) + 4.5 * Math.Sin(phase * 2);
             for (var index = 0; index < 6; index++)
             {

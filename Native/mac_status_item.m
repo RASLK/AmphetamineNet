@@ -10,6 +10,7 @@
 #endif
 
 typedef void (*StatusItemClick)(int32_t x, int32_t y, int32_t width, int32_t height);
+typedef int32_t (*StatusItemQuickClick)(void);
 typedef void (*StatusItemHover)(int32_t inside);
 typedef void (*StatusItemMotion)(int32_t reduced);
 
@@ -148,6 +149,7 @@ static void FadeButton(NSStatusBarButton *button, double seconds)
 @interface AmphetamineStatusItem : NSObject
 @property(nonatomic, strong) NSStatusItem *item;
 @property(nonatomic, assign) StatusItemClick click;
+@property(nonatomic, assign) StatusItemQuickClick quickClick;
 @property(nonatomic, assign) StatusItemHover hover;
 @property(nonatomic, assign) StatusItemMotion motion;
 @property(nonatomic, strong) NSTrackingArea *trackingArea;
@@ -439,6 +441,18 @@ static BOOL ReadButtonBounds(NSStatusBarButton *button, int32_t *x, int32_t *y, 
 
 - (void)pressed:(NSStatusBarButton *)button
 {
+    [self pressed:button event:NSApp.currentEvent];
+}
+
+- (void)pressed:(NSStatusBarButton *)button event:(NSEvent *)event
+{
+    BOOL modified = event != nil && event.type == NSEventTypeLeftMouseUp &&
+        (event.modifierFlags & (NSEventModifierFlagOption | NSEventModifierFlagControl)) != 0;
+    if ((modified || (event != nil && event.type == NSEventTypeRightMouseUp)) &&
+        self.quickClick != NULL && self.quickClick()) {
+        return;
+    }
+
     // At action time, AppKit places the button window on the screen that received the click.
     if (self.click == NULL) {
         return;
@@ -458,7 +472,8 @@ static BOOL ReadButtonBounds(NSStatusBarButton *button, int32_t *x, int32_t *y, 
 
 @end
 
-void *amphetamine_status_item_create_fold_v10(StatusItemClick click, StatusItemHover hover, StatusItemMotion motion)
+void *amphetamine_status_item_create_fold_v11(StatusItemClick click, StatusItemHover hover, StatusItemMotion motion,
+                                               StatusItemQuickClick quickClick)
 {
     @autoreleasepool {
         if (![NSThread isMainThread] || NSApp == nil || click == NULL || hover == NULL) {
@@ -478,6 +493,7 @@ void *amphetamine_status_item_create_fold_v10(StatusItemClick click, StatusItemH
         AmphetamineStatusItem *host = [AmphetamineStatusItem new];
         host.item = item;
         host.click = click;
+        host.quickClick = quickClick;
         host.hover = hover;
         host.motion = motion;
         [NSWorkspace.sharedWorkspace.notificationCenter
@@ -616,6 +632,7 @@ void amphetamine_status_item_destroy(void *handle)
     @autoreleasepool {
         AmphetamineStatusItem *host = (__bridge_transfer AmphetamineStatusItem *)handle;
         host.click = NULL;
+        host.quickClick = NULL;
         host.hover = NULL;
         [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:host];
         host.motion = NULL;

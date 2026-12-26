@@ -15,6 +15,7 @@ public partial class App : Application
 {
     private IClassicDesktopStyleApplicationLifetime? _desktop;
     private MainViewModel? _main;
+    private DesktopPreferences? _preferences;
     private TrayMenu? _tray;
     private MacStatusItem? _statusItem;
     private TrayViewModel? _macTray;
@@ -51,9 +52,17 @@ public partial class App : Application
             {
                 desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
                 desktop.ShutdownRequested += OnShutdownRequested;
+                // Overlap the local recovery check with Avalonia and AppKit startup. In the
+                // usual case the initial measurement already uses the normal idle layout.
+                var recovery = provider is MacKeepAwakeService mac
+                    ? Task.Run(() => mac.CheckSleepRecovery(_lifetime.Token)) : null;
                 _main = new MainViewModel(provider, settings);
                 DataContext = _main;
                 _statusItem = OperatingSystem.IsMacOS() ? MacStatusItem.TryCreate(ToggleFlyout, OnStatusAppearance) : null;
+                _preferences = new DesktopPreferences(_main, provider as MacKeepAwakeService,
+                    _statusItem != null, () => ShowPanel());
+                _main.BlockStartup(recovery != null &&
+                    (!recovery.IsCompletedSuccessfully || recovery.Result != MacSleepRecoveryStatus.None));
                 if (_statusItem is not null)
                 {
                     // Finish initial styling and text layout before the first clickable image.
@@ -62,6 +71,7 @@ public partial class App : Application
                     var panel = CreatePanel();
                     panel.PrepareFlyout();
                     _statusItem.HoverChanged += _macAnimator.SetHovered;
+                    UpdateQuickAction();
                     _main.MenuChanged += UpdateStatusItem;
                     _main.CountdownChanged += UpdateStatusItem;
                     UpdateStatusItem();
@@ -90,12 +100,41 @@ public partial class App : Application
                             var message = Localization.T("notify.body");
                             _startupNotice = Task.Run(() => ShowStartupNoticeAsync(message, _lifetime.Token));
                         }
-                        _ = _main.StartConfiguredSessionAsync();
+                        _ = InitializePreferencesAsync(recovery);
                     }
                 });
             }
         }
         base.OnFrameworkInitializationCompleted();
+    }
+
+    private async Task InitializePreferencesAsync(Task<MacSleepRecoveryStatus>? recovery)
+    {
+        await _preferences!.InitializeAsync(recovery);
+        if (_exiting)
+        {
+            return;
+        }
+        var shortcuts = _preferences.RestoreShortcutsAsync();
+        if (_preferences.Recovery != MacSleepRecoveryStatus.None)
+        {
+            if (_panel?.IsVisible != true)
+            {
+                ShowPanel();
+            }
+            _panel?.OpenPreferences();
+            return;
+        }
+        // A slow XDG portal must never restart an already chosen profile or deadline.
+        await Task.WhenAll(_main!.StartConfiguredSessionAsync(), shortcuts);
+    }
+
+    private void UpdateQuickAction()
+    {
+        if (_statusItem != null)
+        {
+            _statusItem.QuickAction = _main!.QuickAction == "menu" ? null : _preferences!.RunQuickAction;
+        }
     }
 
     private IKeepAwakeProvider? CreateProvider()
@@ -184,6 +223,11 @@ public partial class App : Application
 
     private void OnTrayActivated()
     {
+        if (!_exiting && !OperatingSystem.IsMacOS() && _main is { QuickAction: not "menu" })
+        {
+            _preferences!.RunQuickAction();
+            return;
+        }
         if (TrayAnchor.AtPointer() is { } anchor)
         {
             ToggleFlyout(anchor);
@@ -236,13 +280,17 @@ public partial class App : Application
             return;
         }
 
-        var panel = _panel ?? CreatePanel();
+        var panel = SelectFlyout(_panel, _desktop?.MainWindow, CreatePanel);
         panel.AttachToTray(anchor, _statusItem is not null);
         if (_statusItem is not null)
         {
             panel.FollowTrayLayout(_statusItem.GetBounds);
         }
     }
+
+    /// <summary>A transient tray menu must never consume the persistent Linux startup window.</summary>
+    internal static SessionPanel SelectFlyout(SessionPanel? current, Window? mainWindow, Func<SessionPanel> create)
+        => current is null || ReferenceEquals(current, mainWindow) ? create() : current;
 
     internal static IDisposable AwaitTrayButton(Func<PixelRect?> read, Action<PixelRect?> complete)
     {
@@ -264,6 +312,8 @@ public partial class App : Application
     {
         var panel = new SessionPanel(_main!, PromptCustomDuration, ExitApplication)
         {
+            Preferences = _preferences,
+            QuickActionChanged = UpdateQuickAction,
             ReuseFlyout = _statusItem is not null,
             TrayAnimation = _macAnimator ?? _tray?.Animator,
         };
@@ -282,7 +332,10 @@ public partial class App : Application
         };
         panel.Closed += (_, _) =>
         {
-            _panel = null;
+            if (ReferenceEquals(_panel, panel))
+            {
+                _panel = ReferenceEquals(panel, _desktop?.MainWindow) ? null : _desktop?.MainWindow as SessionPanel;
+            }
             ReturnToMenuBar();
         };
         return panel;
@@ -315,7 +368,7 @@ public partial class App : Application
             // If AppKit cannot locate the button, open a normal, decorated window instead.
             _panel.Close();
         }
-        var panel = _panel ?? CreatePanel();
+        var panel = _desktop?.MainWindow as SessionPanel ?? _panel ?? CreatePanel();
         panel.SetCompact(compact);
         if (!panel.IsVisible)
         {
@@ -358,7 +411,7 @@ public partial class App : Application
             var dialog = new CustomDurationWindow(_main.CustomDurationMinutes);
             PanelTheme.Apply(dialog, _main.Theme, _main.MotionEnabled);
             _custom = dialog;
-            if (_panel is { IsVisible: true } owner)
+            if ((_desktop?.MainWindow as SessionPanel ?? _panel) is { IsVisible: true } owner)
             {
                 await dialog.ShowDialog(owner);
             }
@@ -411,6 +464,11 @@ public partial class App : Application
         _pendingTrayClick = null;
         _custom?.Close();
         await _lifetime.CancelAsync();
+        if (_preferences != null && _main.StartupBlocked)
+        {
+            await _preferences.DisposeAsync();
+            _preferences = null;
+        }
         if (!await _main.CloseAsync())
         {
             _exiting = false;
@@ -418,6 +476,10 @@ public partial class App : Application
             return;
         }
 
+        if (_preferences != null)
+        {
+            await _preferences.DisposeAsync();
+        }
         await _startupNotice;
         _lifetime.Dispose();
         _readyToExit = true;

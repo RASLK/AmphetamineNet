@@ -12,6 +12,7 @@ internal sealed class MacStatusItem : IDisposable
 {
     private const string Library = "libamphetamine_status_item.dylib";
     private readonly ClickHandler _click;
+    private readonly QuickClickHandler _quickClick;
     private readonly HoverHandler _hover;
     private readonly MotionHandler _motion;
     private nint _handle;
@@ -21,6 +22,7 @@ internal sealed class MacStatusItem : IDisposable
     private bool _showTimer;
 
     internal event Action<bool>? HoverChanged;
+    internal Action? QuickAction { get; set; }
 
     private MacStatusItem(Action<PixelRect> toggle, Action<bool> motionChanged)
     {
@@ -41,6 +43,22 @@ internal sealed class MacStatusItem : IDisposable
                 toggle(new PixelRect(x, y, width, height));
             }
         });
+        _quickClick = () =>
+        {
+            if (_handle == 0 || QuickAction is not { } action)
+            {
+                return 0;
+            }
+
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_handle != 0)
+                {
+                    action();
+                }
+            });
+            return 1;
+        };
         _hover = inside => Dispatcher.UIThread.Post(() =>
         {
             if (_handle != 0)
@@ -60,7 +78,7 @@ internal sealed class MacStatusItem : IDisposable
         var item = new MacStatusItem(toggle, motionChanged);
         try
         {
-            item._handle = Create(item._click, item._hover, item._motion);
+            item._handle = Create(item._click, item._hover, item._motion, item._quickClick);
             return item._handle != 0 ? item : null;
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
@@ -170,7 +188,9 @@ internal sealed class MacStatusItem : IDisposable
             _handle = 0;
             Destroy(handle);
             HoverChanged = null;
+            QuickAction = null;
             GC.KeepAlive(_click);
+            GC.KeepAlive(_quickClick);
             GC.KeepAlive(_hover);
             GC.KeepAlive(_motion);
         }
@@ -178,6 +198,9 @@ internal sealed class MacStatusItem : IDisposable
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void ClickHandler(int x, int y, int width, int height);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int QuickClickHandler();
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void HoverHandler(int inside);
@@ -188,10 +211,9 @@ internal sealed class MacStatusItem : IDisposable
     [DllImport(Library, EntryPoint = "amphetamine_status_item_preview_v2", ExactSpelling = true)]
     private static extern nint ReadPreview(nint handle, int theme, out int width, out int stride);
 
-    // v10 adds six palette indices. Reject older libraries before registering
-    // a button that would drop those frames.
-    [DllImport(Library, EntryPoint = "amphetamine_status_item_create_fold_v10", ExactSpelling = true)]
-    private static extern nint Create(ClickHandler click, HoverHandler hover, MotionHandler motion);
+    // v11 lets the native item ask whether a quick click was handled.
+    [DllImport(Library, EntryPoint = "amphetamine_status_item_create_fold_v11", ExactSpelling = true)]
+    private static extern nint Create(ClickHandler click, HoverHandler hover, MotionHandler motion, QuickClickHandler quickClick);
 
     [DllImport(Library, EntryPoint = "amphetamine_status_item_show_fold", ExactSpelling = true)]
     private static extern void ShowFold(nint item, int state, int theme, int options,

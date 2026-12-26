@@ -98,15 +98,32 @@ If Power Protect is needed and the rule is missing, macOS may prompt for adminis
 
 The app periodically checks clamshell protection during the session. When you disable the option or end the session, it restores the sleep setting if it changed that setting. If the app cannot confirm restoration, use **Restore sleep settings** to retry. Physical closed-lid behavior depends on the Mac and its power state.
 
+If the Mac app stops unexpectedly, the next launch checks its local recovery record before starting a session. Choose **Restore sleep** only if you want to undo the global setting. **Leave unchanged** dismisses the reminder without changing macOS. If the last command may still be running, recheck the current state. Closing the panel keeps the reminder for later.
+
+## Settings and quick actions
+
+Use the sliders button beside **Appearance**. Opening at login and starting a session when the app opens are separate, opt-in settings. A second launch cannot create another session owner. On macOS, move the app out of the disk image before enabling login. Login registration is per user through a LaunchAgent on macOS, Run on Windows or XDG Autostart on Linux.
+
+| Action | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| Start or stop | ⌘⌥⇧ A | Ctrl+Alt+Shift+A | Desktop shortcut shown in Settings |
+| Add 15 minutes | ⌘⌥⇧ E | Ctrl+Alt+Shift+E | Desktop shortcut shown in Settings |
+| Configurable tray action | Right-click, Control-click or Option-click | Primary click | Primary activation, if forwarded |
+
+Global shortcuts are off by default. On Mac the keys use the physical US positions. The default tray action opens the menu. If an action cannot run, the panel opens. On battery the icon refreshes less often while idle. Transitions, hover and the visible preview retain their normal timing.
+
+**Status** shows the session, power source or reduced motion, and the installed version. **Check for updates** requests the latest stable release from GitHub only on demand. A newer release opens in the browser on a separate click. Installation is manual.
+
 ## Windows and Linux
 
-- **Windows** uses separate `SystemRequired` and `DisplayRequired` Power Requests. Windows can end these requests when you explicitly put the computer to sleep. Modern Standby on battery can limit their duration.
+- **Windows** uses separate `SystemRequired` and `DisplayRequired` Power Requests. After a wake notification the app rechecks the deadline and conditions before renewing the requests. Modern Standby on battery can limit their duration.
 - **Linux** uses a systemd-logind sleep inhibitor. Keeping the display on requires a graphical session with `DBUS_SESSION_BUS_ADDRESS` and `org.freedesktop.ScreenSaver`. If the display request fails or its service disappears, the app reports the missing display protection.
+- For **Linux shortcuts**, run `./install-desktop.sh` inside the extracted application folder if your desktop requires an application ID. Then enable shortcuts in Settings and accept the desktop dialog. The [GlobalShortcuts portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html) decides which keys are available. If it returns no saved bindings after a restart, enable them again in Settings. Run `./install-desktop.sh --uninstall` before moving or removing the folder.
 - The closed-lid option is available on macOS.
 
 ## Requirements
 
-- Desktop session on **macOS 12+**, **Windows** or **Linux**. Linux requires systemd-logind for the system inhibitor.
+- Desktop session on **[macOS 14+ for .NET 10](https://learn.microsoft.com/en-us/dotnet/core/install/macos)** (the package deployment target is 12.0), **Windows** or **Linux**. Linux requires systemd-logind for the system inhibitor.
 - [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (for building from source)
 - Xcode Command Line Tools (`clang`) for building the native libraries on a Mac.
 
@@ -170,8 +187,8 @@ packaging/macos/create-app-dmg.sh \
 | `ci.yml` | Builds and tests in Release on macOS, Windows and Ubuntu on pushes and pull requests to `main`, manual runs and calls via `workflow_call`. Release calls also build the versioned Windows x64 ZIP and Linux x64 TAR.GZ. |
 | `macos-pack.yml` | Builds separate DMGs for Apple Silicon (`osx-arm64`) and Intel (`osx-x64`). Runs manually or from either release workflow. |
 | `release.yml` | Pushing a single `vX.Y.Z` tag runs CI and packaging with that version, then publishes the release. A manual run with a version and no tag runs checks and builds packages without publishing. |
-| `release-branch.yml` | A separate push to `release` increments the patch of the latest stable `vX.Y.Z` tag, creates the next tag and runs the release jobs. |
-| `release-publish.yml` | After all checks and packaging jobs succeed, publishes the GitHub Release with all four packages and a Homebrew cask, then updates the Homebrew tap. |
+| `release-branch.yml` | A separate push to `release` increments the patch of the latest stable `vX.Y.Z` tag, creates the next tag and runs the release jobs. A retry reuses the stable tag already on that commit. |
+| `release-publish.yml` | Checks the tag commit and the four packages before publishing a draft. A separate job updates the Homebrew tap for a newer stable version. A retry preserves an already published release. |
 
 Use one release path per version. For a manually chosen version, check the tags on GitHub and push only the intended tag. The automatic patch release uses a separate push to `release`.
 

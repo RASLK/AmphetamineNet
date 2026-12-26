@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
+using Avalonia.Rendering.SceneGraph;
 
 namespace AmphetamineNet.Views;
 
@@ -18,12 +19,12 @@ internal sealed class WinterScene : Panel
     private static readonly Point TreeStar = new(129, 36);
     private static readonly IPen OrbitTrack = Stroke(0x43C5DBF7, 0.85);
     private static readonly IPen OrbitLight = Stroke(0xF5C2E0FF, 1.15);
-    private static readonly IBrush[] FarSnow = MakeTints(217, 232, 252, 0, 142);
-    private static readonly IBrush[] NearSnow = MakeTints(228, 239, 255, 0, 186);
-    private static readonly IBrush[] IceLights = MakeTints(183, 217, 255);
-    private static readonly IBrush[] SilverLights = MakeTints(239, 246, 255);
-    private static readonly IBrush[] LightHalos = MakeTints(154, 198, 255, 10, 56);
-    private static readonly IBrush[] ChimneyHaze = MakeTints(199, 219, 248, 0, 49);
+    private static readonly IImmutableBrush[] FarSnow = MakeTints(217, 232, 252, 0, 142);
+    private static readonly IImmutableBrush[] NearSnow = MakeTints(228, 239, 255, 0, 186);
+    private static readonly IImmutableBrush[] IceLights = MakeTints(183, 217, 255);
+    private static readonly IImmutableBrush[] SilverLights = MakeTints(239, 246, 255);
+    private static readonly IImmutableBrush[] LightHalos = MakeTints(154, 198, 255, 10, 56);
+    private static readonly IImmutableBrush[] ChimneyHaze = MakeTints(199, 219, 248, 0, 49);
 
     private static readonly Point[] GarlandLights =
     [
@@ -158,7 +159,7 @@ internal sealed class WinterScene : Panel
     private void DrawBackgroundSnow(DrawingContext context)
     {
         DrawSleigh(context);
-        DrawSnow(context, FarFlakes, FarSnow, Snowfall, Math.Sin(_timeSeconds * .55) * 2.5);
+        context.Custom(new WeatherFrame(_timeSeconds, Snowfall, _isAwake, foreground: false));
     }
 
     private void DrawVillage(DrawingContext context)
@@ -187,15 +188,35 @@ internal sealed class WinterScene : Panel
         }
     }
 
-    private void DrawForegroundSnow(DrawingContext context)
+    private void DrawForegroundSnow(DrawingContext context) =>
+        context.Custom(new WeatherFrame(_timeSeconds, Snowfall, _isAwake, foreground: true));
+
+    // Keep the village between the two snow layers. Each render operation owns a
+    // snapshot of the weather so the compositor can draw it independently of the UI clock.
+    private sealed class WeatherFrame(double time, double snowfall, bool awake, bool foreground) : ICustomDrawOperation
     {
-        DrawChimneyHaze(context);
-        if (_isAwake)
+        public Rect Bounds => new(0, 0, SceneWidth, SceneHeight);
+        public bool HitTest(Point point) => false;
+        public bool Equals(ICustomDrawOperation? other) => ReferenceEquals(this, other);
+        public void Dispose() { }
+
+        public void Render(ImmediateDrawingContext context)
         {
-            DrawLights(context, ExtraLights, phase: 2.8);
+            var wind = Math.Sin(time * .55);
+            if (!foreground)
+            {
+                DrawSnow(context, time, FarFlakes, FarSnow, snowfall, wind * 2.5);
+                return;
+            }
+
+            DrawChimneyHaze(context, time);
+            if (awake)
+            {
+                DrawLights(context, time, ExtraLights, phase: 2.8);
+            }
+            DrawLights(context, time, GarlandLights, phase: 0);
+            DrawSnow(context, time, NearFlakes, NearSnow, snowfall, wind * 5);
         }
-        DrawLights(context, GarlandLights, phase: 0);
-        DrawSnow(context, NearFlakes, NearSnow, Snowfall, Math.Sin(_timeSeconds * .55) * 5);
     }
 
     private static DrawingGroup PaintSky()
@@ -407,13 +428,13 @@ internal sealed class WinterScene : Panel
         Shape(context, 0xFFDFEAF9, "M163,132 Q170,129 177,130 Q182,129 188,128 Q193,126 199,127 Q195,131 186,132 Z");
     }
 
-    private void DrawChimneyHaze(DrawingContext context)
+    private static void DrawChimneyHaze(ImmediateDrawingContext context, double time)
     {
         for (var index = 0; index < 3; index++)
         {
-            var life = (_timeSeconds * 0.31 + index / 3.0) % 1;
+            var life = (time * 0.31 + index / 3.0) % 1;
             var extent = (ChimneyHaze.Length - 1) * Math.Sin(Math.PI * life);
-            var drift = life * (6 + 2.6 * Math.Sin(life * 5 - _timeSeconds * 0.55));
+            var drift = life * (6 + 2.6 * Math.Sin(life * 5 - time * 0.55));
             var center = new Point(190.5 + drift, 92 - 16 * life);
             context.DrawEllipse(ChimneyHaze[(int)Math.Round(extent)], null, center, 0.85 + 2.85 * life, 0.6 + 1.75 * life);
         }
@@ -494,13 +515,13 @@ internal sealed class WinterScene : Panel
         context.DrawEllipse(Ink(shine), null, new Point(point.X - radius * 0.3, point.Y - radius * 0.34), radius * 0.45, radius * 0.35);
     }
 
-    private void DrawLights(DrawingContext context, Point[] lights, double phase)
+    private static void DrawLights(ImmediateDrawingContext context, double time, Point[] lights, double phase)
     {
         for (var index = 0; index < lights.Length; index++)
         {
             var point = lights[index];
             var rhythm = 0.7 + index % 4 * 0.17;
-            var step = (int)Math.Round((Math.Sin(_timeSeconds * rhythm + index * 1.85 + phase) + 1) * 5.5);
+            var step = (int)Math.Round((Math.Sin(time * rhythm + index * 1.85 + phase) + 1) * 5.5);
             var colors = (index % 8) switch
             {
                 1 or 5 => IceLights,
@@ -511,7 +532,8 @@ internal sealed class WinterScene : Panel
         }
     }
 
-    private void DrawSnow(DrawingContext context, Flake[] flakes, IBrush[] tints, double intensity, double wind)
+    private static void DrawSnow(ImmediateDrawingContext context, double time, Flake[] flakes,
+        IImmutableBrush[] tints, double intensity, double wind)
     {
         // Bring flakes in gently beyond the text's right margin.
         const double left = SnowEdge - 12;
@@ -525,15 +547,15 @@ internal sealed class WinterScene : Panel
                 continue;
             }
 
-            var sway = Math.Sin(_timeSeconds * 0.51 + flake.Phase) * flake.Sway;
-            var x = (flake.X + _timeSeconds * flake.Speed * 0.38 + sway + wind - left) % travelWidth + left;
+            var sway = Math.Sin(time * 0.51 + flake.Phase) * flake.Sway;
+            var x = (flake.X + time * flake.Speed * 0.38 + sway + wind - left) % travelWidth + left;
             var fade = (int)(Math.Clamp((x - SnowEdge) / 15, 0, 1) * visibility * (tints.Length - 1));
             if (fade == 0)
             {
                 continue;
             }
 
-            var y = (flake.Y + _timeSeconds * flake.Speed) % (SceneHeight + 10) - 5;
+            var y = (flake.Y + time * flake.Speed) % (SceneHeight + 10) - 5;
             context.DrawEllipse(tints[fade], null, new Point(x, y), flake.Radius, flake.Radius);
         }
     }
@@ -595,9 +617,9 @@ internal sealed class WinterScene : Panel
         },
     }.ToImmutable();
 
-    private static IBrush[] MakeTints(byte red, byte green, byte blue, int minimum = 175, int maximum = 255)
+    private static IImmutableBrush[] MakeTints(byte red, byte green, byte blue, int minimum = 175, int maximum = 255)
     {
-        var brushes = new IBrush[12];
+        var brushes = new IImmutableBrush[12];
         for (var index = 0; index < brushes.Length; index++)
         {
             var alpha = (byte)(minimum + (maximum - minimum) * index / (brushes.Length - 1));

@@ -21,7 +21,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   version:
@@ -62,8 +62,10 @@ jobs:
   release:
     name: Create GitHub Release
     needs: [version, ci, macos]
-    # Only publish a Release when a real tag was pushed (not bare manual pack).
+    # A branch dispatch runs the checks and builds without publishing.
     if: github.ref_type == 'tag'
+    permissions:
+      contents: write
     uses: ./.github/workflows/release-publish.yml
     with:
       version: ${{ needs.version.outputs.version }}

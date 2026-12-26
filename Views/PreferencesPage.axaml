@@ -1,0 +1,63 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="AmphetamineNet.Views.PreferencesPage" x:ClassModifier="internal">
+    <StackPanel Spacing="12">
+        <Grid x:Name="Navigation" ColumnDefinitions="*,Auto" ColumnSpacing="6">
+            <Border Background="{DynamicResource PanelSecondary}" CornerRadius="13" Padding="3">
+                <Grid ColumnDefinitions="*,*">
+                    <Button x:Name="SettingsTab" Classes="panel mode"/>
+                    <Button x:Name="StatusTab" Grid.Column="1" Classes="panel mode"/>
+                </Grid>
+            </Border>
+            <Button x:Name="Back" Grid.Column="1" Classes="panel quiet"/>
+        </Grid>
+        <StackPanel x:Name="SettingsBody" Spacing="4">
+            <Grid x:Name="LoginRow" ColumnDefinitions="*,Auto" Classes="option" MinHeight="42">
+                <Border Grid.ColumnSpan="2" Classes="row-fill"/>
+                <TextBlock x:Name="LoginTitle" Margin="9,0,9,10" Classes="option-title" Foreground="{DynamicResource PanelInk}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                <ToggleSwitch x:Name="LoginSwitch" Grid.Column="1" OnContent="" OffContent="" />
+            </Grid>
+            <TextBlock x:Name="LoginHint" Margin="9,0" Classes="hint" TextWrapping="Wrap"/>
+            <Grid x:Name="StartRow" ColumnDefinitions="*,Auto" Classes="option" MinHeight="42">
+                <Border Grid.ColumnSpan="2" Classes="row-fill"/>
+                <TextBlock x:Name="StartTitle" Margin="9,0,9,10" Classes="option-title" Foreground="{DynamicResource PanelInk}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                <ToggleSwitch x:Name="StartSwitch" Grid.Column="1" OnContent="" OffContent="" />
+            </Grid>
+            <Border Classes="divider" Margin="6,3"/>
+            <Grid x:Name="KeysRow" ColumnDefinitions="*,Auto" Classes="option" MinHeight="42">
+                <Border Grid.ColumnSpan="2" Classes="row-fill"/>
+                <TextBlock x:Name="KeysTitle" Margin="9,0,9,10" Classes="option-title" Foreground="{DynamicResource PanelInk}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                <ToggleSwitch x:Name="KeysSwitch" Grid.Column="1" OnContent="" OffContent="" />
+            </Grid>
+            <TextBlock x:Name="KeysHint" Margin="9,0" Classes="hint" TextWrapping="Wrap"/>
+            <Button x:Name="Configure" Classes="panel quiet" IsVisible="False"/>
+            <StackPanel x:Name="QuickOptions">
+                <Border Classes="divider" Margin="6,8"/>
+                <TextBlock x:Name="QuickTitle" Margin="9,0,9,4" Classes="hint"/>
+                <Border Background="{DynamicResource PanelSecondary}" CornerRadius="13" Padding="3">
+                    <Grid ColumnDefinitions="*,1.3*,*">
+                        <Button x:Name="Menu" Classes="panel mode"/>
+                        <Button x:Name="Toggle" Grid.Column="1" Classes="panel mode"/>
+                        <Button x:Name="Extend" Grid.Column="2" Classes="panel mode"/>
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </StackPanel>
+        <StackPanel x:Name="StatusBody" IsVisible="False" Spacing="9" Margin="6,0">
+            <TextBlock x:Name="Provider" FontWeight="SemiBold" Foreground="{DynamicResource PanelInk}"/>
+            <TextBlock x:Name="Session" TextWrapping="Wrap" Foreground="{DynamicResource PanelInk}"/>
+            <TextBlock x:Name="Power" Classes="hint" TextWrapping="Wrap"/>
+            <Border Classes="divider" Margin="0,5"/>
+            <TextBlock x:Name="VersionText" FontWeight="SemiBold" Foreground="{DynamicResource PanelInk}"/>
+            <TextBlock x:Name="CheckHint" TextWrapping="Wrap" Classes="hint"/>
+            <Button x:Name="Check" Classes="panel"/>
+        </StackPanel>
+        <StackPanel x:Name="RecoveryBody" IsVisible="False" Spacing="10">
+            <TextBlock x:Name="RecoveryText" Foreground="{DynamicResource PanelInk}" TextWrapping="Wrap"/>
+            <Button x:Name="Restore" Classes="panel primary"/>
+            <Button x:Name="Leave" Classes="panel"/>
+            <Button x:Name="Quit" Classes="panel quiet"/>
+        </StackPanel>
+        <TextBlock x:Name="Failure" Classes="error" Margin="6,0" TextWrapping="Wrap" IsVisible="False"/>
+    </StackPanel>
+</UserControl>

@@ -44,6 +44,41 @@ public sealed class FlyoutTests
     }
 
     [Fact]
+    public Task DismissingTheTrayFlyoutLeavesTheStartupWindowAvailable() =>
+        WithPanel((vm, mainWindow, _) =>
+        {
+            var anchor = new PixelRect(450, 0, 22, 24);
+            var decorations = mainWindow.WindowDecorations;
+            var closed = false;
+            mainWindow.Closed += (_, _) => closed = true;
+
+            var flyout = App.SelectFlyout(mainWindow, mainWindow, () => new SessionPanel(vm, () => { }, () => { }));
+            try
+            {
+                Assert.NotSame(mainWindow, flyout);
+                flyout.AttachToTray(anchor, menuBarTimer: false);
+                Assert.True(flyout.IsFlyout);
+                Assert.True(flyout.IsVisible);
+                Assert.Same(flyout, App.SelectFlyout(flyout, mainWindow, () => throw new InvalidOperationException()));
+                flyout.DismissFlyout();
+                Assert.False(flyout.IsVisible);
+                Assert.False(closed);
+                Assert.True(mainWindow.IsVisible);
+                Assert.True(mainWindow.ShowInTaskbar);
+                Assert.False(mainWindow.IsFlyout);
+                Assert.Equal(decorations, mainWindow.WindowDecorations);
+            }
+            finally
+            {
+                if (flyout.IsVisible)
+                {
+                    flyout.Close();
+                }
+            }
+            return Task.CompletedTask;
+        }, attachToTray: false);
+
+    [Fact]
     public Task PreparedFlyoutStaysHiddenAndReopensWithCurrentSettingsAndNoOldSelection() =>
         PanelTestSession.RunAsync(async () =>
         {
@@ -182,7 +217,11 @@ public sealed class FlyoutTests
         var countdown = vm.TrayTimer;
         Assert.NotEmpty(countdown);
         var frames = new List<(TrayFrame Frame, string Timer)>();
-        using var native = new TrayAnimator(vm, frame => frames.Add((frame, vm.TrayTimer)), native: true);
+        // Keep real dispatcher ticks but hold the animation clock at each checkpoint. The reverse
+        // motion can otherwise finish before the next tick on a loaded CI host.
+        var clock = new AnimationClock();
+        using var native = new TrayAnimator(vm, frame => frames.Add((frame, vm.TrayTimer)), native: true, clock);
+        clock.Advance(300);
         using var portable = new TrayAnimator(vm, _ => { }, native: false);
         await WaitFor(() => native.Current?.Scene >= 2);
         var scene = native.Current!.Value.Scene;
@@ -194,6 +233,7 @@ public sealed class FlyoutTests
             vm.AllowClosedLid = true;
             Assert.Equal(TrayMark.Timed, native.Current?.Visual.Mark);
             Assert.InRange(native.Current!.Value.Scene, scene, TrayFrame.SceneFrames - 1);
+            clock.Advance(120);
             await WaitFor(() => native.Current?.Visual.Mark == TrayMark.Pending);
             Assert.False(native.Current?.Visual.Lid);
             Assert.Equal(-1, native.Current?.LidPose);
@@ -204,10 +244,16 @@ public sealed class FlyoutTests
             provider.BeforeApply = null;
         }
 
+        await WaitFor(() => !vm.IsBusy && native.Current?.Visual.Lid == true);
+        clock.Advance(125);
         await WaitFor(() => native.Current is { LidPose: > 1 and < 10 });
         var visible = native.Current!.Value.LidPose;
         var reverseAt = frames.Count;
         vm.AllowClosedLid = false;
+        await WaitFor(() => !vm.IsBusy && native.Current?.Visual.Lid == false);
+        clock.Advance(55);
+        await WaitFor(() => native.Current is { LidPose: > 0 } frame && frame.LidPose < visible);
+        clock.Advance(200);
         await WaitFor(() => !vm.IsBusy && native.Current?.LidPose == -1);
         var reversal = frames.Skip(reverseAt).Select(sample => sample.Frame)
             .Where(frame => !frame.Visual.Lid && frame.LidPose >= 0).ToArray();
@@ -399,10 +445,19 @@ public sealed class FlyoutTests
             panel.UseNativePreview(_ => TrayIconPainter.Preview(animator.Current!.Value));
         }
         var anchor = new PixelRect(450, 0, 22, 24);
-        panel.AttachToTray(anchor, true);
+        // A slow host may finish the transition inside a synchronous input dispatch.
+        // Observe its first painted values instead of sampling after the dispatcher drains.
         var root = Find<Grid>(panel, "FlyoutRoot");
-        var opening = Assert.IsType<ScaleTransform>(root.RenderTransform);
-        Assert.True(opening.ScaleY < .9);
+        double? openingScale = null;
+        root.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == Visual.OpacityProperty && root.RenderTransform is ScaleTransform scale)
+            {
+                openingScale ??= scale.ScaleY;
+            }
+        };
+        panel.AttachToTray(anchor, true);
+        Assert.True(openingScale is < .9);
         await WaitFor(() => root.RenderTransform is null);
         Assert.Equal(1, root.Opacity);
         var icon = Find<Image>(panel, "TrayPreview");
@@ -414,9 +469,17 @@ public sealed class FlyoutTests
         Assert.True(icon.IsEffectivelyVisible);
         Assert.True(Find<StackPanel>(panel, "HeaderText").IsVisualAncestorOf(icon));
 
-        Tap(panel, "DeadlineMode");
         var editor = Find<StackPanel>(panel, "TimeEditor");
-        Assert.True(Assert.IsType<TranslateTransform>(editor.RenderTransform).X > 0);
+        double? slideStart = null;
+        editor.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == Visual.OpacityProperty && editor.RenderTransform is TranslateTransform slide)
+            {
+                slideStart ??= slide.X;
+            }
+        };
+        Tap(panel, "DeadlineMode");
+        Assert.True(slideStart is > 0);
         Assert.Null(Find<Border>(panel, "ModeBar").RenderTransform);
         vm.AnimationsEnabled = false;
         Assert.Null(editor.RenderTransform);
@@ -469,6 +532,107 @@ public sealed class FlyoutTests
             Assert.False(panel.IsVisible);
             Assert.True(vm.IsSessionActive);
             Assert.Equal(0, provider.Releases);
+        });
+
+    [Fact]
+    public Task ActiveTimerKeepsTheCustomDraftAndFocusWhileApplyingDisplayProtection() =>
+        WithPanel(async (vm, panel, provider) =>
+        {
+            await vm.StartWithDurationCommand.ExecuteAsync(15);
+            var deadline = vm.Session.EndsAt;
+            Tap(panel, "RestartTimer");
+            Tap(panel, "CustomDuration");
+            var input = Find<TextBox>(panel, "TimeInput");
+            var submit = Find<Button>(panel, "StartTime");
+            input.Text = "73";
+            input.SelectionStart = 1;
+            input.SelectionEnd = 2;
+            Assert.True(input.IsFocused);
+
+            using var finishApply = new ManualResetEventSlim();
+            provider.BeforeApply = token => finishApply.Wait(TimeSpan.FromSeconds(5), token);
+            try
+            {
+                Find<ToggleSwitch>(panel, "DisplaySwitch").IsChecked = true;
+                Assert.True(vm.IsBusy);
+                Assert.True(input.IsEffectivelyVisible);
+                Assert.True(input.IsFocused);
+                Assert.False(submit.IsEnabled);
+                Assert.True(Find<Button>(panel, "CancelSession").IsEffectivelyVisible);
+                panel.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                panel.KeyReleaseQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                Assert.Null(vm.CustomDurationMinutes);
+            }
+            finally
+            {
+                finishApply.Set();
+                await WaitFor(() => !vm.IsBusy);
+                provider.BeforeApply = null;
+            }
+
+            Assert.Equal(deadline, vm.Session.EndsAt);
+            Assert.True(vm.EffectiveDisplay);
+            Assert.True(input.IsEffectivelyVisible);
+            Assert.True(input.IsFocused);
+            Assert.Equal("73", input.Text);
+            Assert.Equal(1, input.SelectionStart);
+            Assert.Equal(2, input.SelectionEnd);
+            Tap(panel, "StartTime");
+            await WaitFor(() => vm.IsSessionActive);
+            Assert.Equal(73, vm.CustomDurationMinutes);
+            Assert.Equal("1:13:00", vm.TrayTimer);
+            Assert.False(input.IsEffectivelyVisible);
+            Assert.True(Find<Button>(panel, "SwitchDuration").IsEffectivelyVisible);
+            Assert.Equal(3, provider.Count);
+        });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task OptionCancellationOrRefusalStillEndsTheRestartEditor(bool cancel) =>
+        WithPanel(async (vm, panel, provider) =>
+        {
+            await vm.StartWithDurationCommand.ExecuteAsync(15);
+            Tap(panel, "RestartTimer");
+            Tap(panel, "CustomDuration");
+            var input = Find<TextBox>(panel, "TimeInput");
+            input.Text = "73";
+
+            using var finishApply = new ManualResetEventSlim(!cancel);
+            provider.BeforeApply = token => finishApply.Wait(TimeSpan.FromSeconds(5), token);
+            provider.RefuseLid = true;
+            try
+            {
+                Find<ToggleSwitch>(panel, "LidSwitch").IsChecked = true;
+                if (cancel)
+                {
+                    Assert.True(vm.CanCancel);
+                    Escape(panel);
+                }
+            }
+            finally
+            {
+                finishApply.Set();
+                await WaitFor(() => !vm.IsBusy);
+                provider.BeforeApply = null;
+            }
+
+            Assert.False(input.IsEffectivelyVisible);
+            Assert.True(panel.IsVisible);
+            Assert.Null(vm.CustomDurationMinutes);
+            if (cancel)
+            {
+                Assert.True(vm.CanStart);
+                Assert.Equal(1, provider.Releases);
+                Assert.True(Find<Button>(panel, "Start15").IsEffectivelyVisible);
+            }
+            else
+            {
+                Assert.True(vm.IsPartial);
+                Assert.False(Find<Button>(panel, "RestartTimer").IsEffectivelyVisible);
+                Assert.True(Find<Button>(panel, "RetrySession").IsEffectivelyVisible);
+                Assert.True(Find<Button>(panel, "KeepApplied").IsEffectivelyVisible);
+            }
         });
 
     [Fact]
@@ -763,7 +927,7 @@ public sealed class FlyoutTests
     }
 
     private static Task WithPanel(Func<MainViewModel, SessionPanel, Fake, Task> test, TimeZoneInfo? zone = null,
-        bool reuseFlyout = false) =>
+        bool reuseFlyout = false, bool attachToTray = true) =>
         PanelTestSession.RunAsync(async () =>
         {
             var dir = Directory.CreateTempSubdirectory("flyout-");
@@ -780,7 +944,14 @@ public sealed class FlyoutTests
                     new ProcessChoice(Environment.ProcessId + 1, "test", 100),
                     new ProcessChoice(Environment.ProcessId + 2, "second", 101)],
             };
-            panel.AttachToTray(new PixelRect(450, 0, 22, 24), true);
+            if (attachToTray)
+            {
+                panel.AttachToTray(new PixelRect(450, 0, 22, 24), true);
+            }
+            else
+            {
+                panel.Show();
+            }
             try
             {
                 await test(vm, panel, provider);
@@ -813,6 +984,14 @@ public sealed class FlyoutTests
         Assert.True(control.IsEffectivelyVisible && control.Focus(), name);
         panel.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
         panel.KeyReleaseQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+    }
+
+    private sealed class AnimationClock : TimeProvider
+    {
+        private long _ticks;
+        public override long TimestampFrequency => 1000;
+        public override long GetTimestamp() => _ticks;
+        public void Advance(long milliseconds) => _ticks += milliseconds;
     }
 
     private sealed class Clock(TimeZoneInfo zone) : TimeProvider

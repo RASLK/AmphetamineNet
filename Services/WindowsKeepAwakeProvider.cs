@@ -4,26 +4,57 @@ using Microsoft.Win32.SafeHandles;
 
 namespace AmphetamineNet.Services;
 
-internal sealed class WindowsKeepAwakeProvider : IKeepAwakeProvider
+/// <summary>Signals that the session must verify its conditions before reapplying requests after a wake.</summary>
+internal interface IAwakeResumeSource
+{
+    bool RequiresReapply { get; }
+    event EventHandler? Resumed;
+
+    AppliedAwakeOptions? TryApply(AwakeOptions options, CancellationToken cancellationToken, bool allowReapply);
+}
+
+internal sealed class WindowsKeepAwakeProvider : IKeepAwakeProvider, IAwakeResumeSource
 {
     private readonly IPowerRequests _powerRequests;
+    private readonly IWindowsResumeNotifications _resumeNotifications;
     private SafeFileHandle? _systemRequest;
     private SafeFileHandle? _displayRequest;
+    private volatile RequestLifetime? _requestLifetime;
     private bool _disposed;
 
-    public WindowsKeepAwakeProvider() : this(new PowerRequests()) { }
+    public WindowsKeepAwakeProvider() : this(new PowerRequests(), new WindowsResumeNotifications()) { }
 
-    internal WindowsKeepAwakeProvider(IPowerRequests powerRequests)
+    internal WindowsKeepAwakeProvider(IPowerRequests powerRequests, IWindowsResumeNotifications resumeNotifications)
     {
         _powerRequests = powerRequests;
+        _resumeNotifications = resumeNotifications;
     }
 
     public bool SupportsClosedLid => false;
+    public bool RequiresReapply => _requestLifetime?.RequiresReapply == true;
+    public event EventHandler? Resumed;
 
-    public AppliedAwakeOptions Apply(AwakeOptions options, CancellationToken cancellationToken)
+    public AppliedAwakeOptions Apply(AwakeOptions options, CancellationToken cancellationToken) =>
+        TryApply(options, cancellationToken, allowReapply: true)
+        ?? throw new InvalidOperationException("The approved Windows power request was skipped.");
+
+    public AppliedAwakeOptions? TryApply(AwakeOptions options, CancellationToken cancellationToken, bool allowReapply)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
+
+        var lifetime = _requestLifetime ??= new RequestLifetime(_resumeNotifications,
+            () => Resumed?.Invoke(this, EventArgs.Empty));
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (!lifetime.TryBeginApply(allowReapply, out var retired))
+        {
+            return null;
+        }
+        if (retired)
+        {
+            CloseRetiredRequests();
+        }
 
         _systemRequest ??= Acquire(RequestType.SystemRequired, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
@@ -44,22 +75,36 @@ internal sealed class WindowsKeepAwakeProvider : IKeepAwakeProvider
         }
         catch (Win32Exception)
         {
-            // The separate system request is still valid. Return the last confirmed display state.
+            // Return the last confirmed display state while the system request is current.
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return new AppliedAwakeOptions(ClosedLid: false, DisplayAwake: _displayRequest is not null);
+        return new AppliedAwakeOptions(ClosedLid: false, DisplayAwake: !RequiresReapply && _displayRequest is not null);
     }
 
     public void Release()
     {
         try
         {
-            Clear(ref _displayRequest, RequestType.DisplayRequired);
+            if (_requestLifetime?.End() == true)
+            {
+                CloseRetiredRequests();
+                return;
+            }
+
+            try
+            {
+                Clear(ref _displayRequest, RequestType.DisplayRequired);
+            }
+            finally
+            {
+                Clear(ref _systemRequest, RequestType.SystemRequired);
+            }
         }
         finally
         {
-            Clear(ref _systemRequest, RequestType.SystemRequired);
+            _requestLifetime?.Dispose();
+            _requestLifetime = null;
         }
     }
 
@@ -67,6 +112,16 @@ internal sealed class WindowsKeepAwakeProvider : IKeepAwakeProvider
     {
         _disposed = true;
         Release();
+    }
+
+    private void CloseRetiredRequests()
+    {
+        // Windows may have ended the requests while leaving their handles open. Closing
+        // frees any remaining counts and avoids clearing a count that no longer exists.
+        _displayRequest?.Dispose();
+        _displayRequest = null;
+        _systemRequest?.Dispose();
+        _systemRequest = null;
     }
 
     private SafeFileHandle Acquire(RequestType type, CancellationToken cancellationToken)
@@ -107,6 +162,47 @@ internal sealed class WindowsKeepAwakeProvider : IKeepAwakeProvider
         SafeFileHandle Create();
         void Set(SafeFileHandle request, RequestType type);
         void Clear(SafeFileHandle request, RequestType type);
+    }
+
+    private sealed class RequestLifetime : IDisposable
+    {
+        private const int Idle = 0;
+        private const int ApplyingOrCurrent = 1;
+        private const int Retired = 2;
+
+        private readonly IDisposable _registration;
+        private int _state;
+
+        public RequestLifetime(IWindowsResumeNotifications notifications, Action resumed)
+        {
+            _registration = notifications.Subscribe(() =>
+            {
+                if (Interlocked.CompareExchange(ref _state, Retired, ApplyingOrCurrent) == ApplyingOrCurrent)
+                {
+                    resumed();
+                }
+            });
+        }
+
+        public bool RequiresReapply => Volatile.Read(ref _state) == Retired;
+
+        public bool TryBeginApply(bool allowReapply, out bool retired)
+        {
+            if (allowReapply)
+            {
+                retired = Interlocked.Exchange(ref _state, ApplyingOrCurrent) == Retired;
+                return true;
+            }
+
+            retired = false;
+            // A queued update may have checked its conditions before the wake. Only a
+            // verified reapply may replace the retired state and take new requests.
+            return Interlocked.CompareExchange(ref _state, ApplyingOrCurrent, Idle) != Retired;
+        }
+
+        public bool End() => Interlocked.Exchange(ref _state, Idle) == Retired;
+
+        public void Dispose() => _registration.Dispose();
     }
 
     private sealed class PowerRequests : IPowerRequests

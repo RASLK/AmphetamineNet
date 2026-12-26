@@ -44,6 +44,10 @@ internal sealed class AwakeSession : IDisposable
         {
             source.ProtectionLost += OnProtectionLost;
         }
+        if (provider is IAwakeResumeSource resume)
+        {
+            resume.Resumed += OnResumed;
+        }
     }
 
     public event Action? Changed;
@@ -59,7 +63,9 @@ internal sealed class AwakeSession : IDisposable
     public bool Busy => Phase is SessionPhase.Starting or SessionPhase.Updating or SessionPhase.Stopping;
     public bool Cancelling => _pending?.IsCancellationRequested == true;
     public bool IsClosing => _closing || _disposed;
-    public bool Lost => _provider is IAwakeStatusSource { IsProtectionLost: true };
+    public bool Lost => _provider is IAwakeStatusSource { IsProtectionLost: true }
+                        or IAwakeResumeSource { RequiresReapply: true };
+    internal bool PendingLidRestore => _provider is IPendingLidRestore { HasPendingClosedLidRestore: true };
     public bool Partial => IsActive && (Lost || Options.AllowClosedLid != Applied.ClosedLid ||
                                        Options.PreventDisplaySleep != Applied.DisplayAwake);
     public AwakeOptions Options { get; private set; }
@@ -114,7 +120,7 @@ internal sealed class AwakeSession : IDisposable
         return RunOperation(() => ApplyAsync(options, updating: true));
     }
 
-    private async Task ApplyAsync(AwakeOptions options, bool updating)
+    private async Task ApplyAsync(AwakeOptions options, bool updating, bool allowReapply = false)
     {
         var mayHoldRequests = Phase == SessionPhase.Active;
         using var request = new CancellationTokenSource();
@@ -133,7 +139,10 @@ internal sealed class AwakeSession : IDisposable
             mayHoldRequests = true;
             try
             {
-                applied = await Task.Run(() => _provider.Apply(options, request.Token), request.Token);
+                var token = request.Token;
+                applied = (await Task.Run(() => _provider is IAwakeResumeSource resume
+                    ? resume.TryApply(options, token, allowReapply)
+                    : _provider.Apply(options, token), token)) ?? Applied;
             }
             catch (OperationCanceledException) when (request.IsCancellationRequested)
             {
@@ -334,6 +343,36 @@ internal sealed class AwakeSession : IDisposable
         });
     }
 
+    /// <summary>A wake can race the last native call of an update. Let its owner commit first.</summary>
+    private void OnResumed(object? sender, EventArgs e)
+    {
+        var generation = Volatile.Read(ref _generation);
+        _post(() => ReapplyAfterResume(generation));
+    }
+
+    private void ReapplyAfterResume(long generation, bool invalidateSamples = true)
+    {
+        if (generation != _generation || IsClosing ||
+            _provider is not IAwakeResumeSource { RequiresReapply: true })
+        {
+            return;
+        }
+        if (invalidateSamples)
+        {
+            _checks?.InvalidateSamples();
+        }
+        if (Phase is SessionPhase.Starting or SessionPhase.Updating)
+        {
+            _operation.ConfigureAwait(false).GetAwaiter().OnCompleted(() =>
+                _post(() => ReapplyAfterResume(generation, invalidateSamples: false)));
+        }
+        else if (Phase == SessionPhase.Active)
+        {
+            // The reapply verifies expiry, power and process conditions before taking new requests.
+            _ = RunOperation(() => ApplyAsync(Options, updating: true, allowReapply: true));
+        }
+    }
+
     /// <summary>A tick can outlive Dispose. Recheck ownership after dispatch and bound the queue to one tick.</summary>
     private void EnsureTimer()
     {
@@ -477,13 +516,16 @@ internal sealed class AwakeSession : IDisposable
         public bool Alive { get; set; } = true;
         public bool? OnMains { get; set; } = true;
         public bool Retired { get; set; }
+        public long SampleVersion { get; private set; }
+
+        public void InvalidateSamples() => SampleVersion++;
     }
 
     // Keep an outstanding OS read single-flight even after timing out its wait.
     // Process and power are independent, so neither can block the other.
     private sealed class ConditionProbe<T>
     {
-        private (ConditionChecks Owner, Task<T> Work, Task Published, long Started)? _sample;
+        private (ConditionChecks Owner, long Version, Task<T> Work, Task Published, long Started)? _sample;
 
         public async Task ReadAsync(ConditionChecks owner, Func<T>? read, T unavailable,
             Action<T> publish, CancellationToken token)
@@ -498,10 +540,11 @@ internal sealed class AwakeSession : IDisposable
                 token.ThrowIfCancellationRequested();
                 if (_sample is not { } current)
                 {
+                    var version = owner.SampleVersion;
                     var started = Stopwatch.GetTimestamp();
                     var work = Task.Run(ReadWithinBudget);
                     var published = PublishAsync();
-                    current = (owner, work, published, started);
+                    current = (owner, version, work, published, started);
                     if (!published.IsCompleted)
                     {
                         _sample = current;
@@ -524,7 +567,7 @@ internal sealed class AwakeSession : IDisposable
                     async Task PublishAsync()
                     {
                         var result = await work;
-                        if (!owner.Retired)
+                        if (!owner.Retired && owner.SampleVersion == version)
                         {
                             publish(result);
                         }
@@ -544,11 +587,12 @@ internal sealed class AwakeSession : IDisposable
                         // The OS call retains its slot until it returns.
                     }
                 }
-                // A timely worker result can be waiting for its turn on the dispatcher.
+                // A timely result can be waiting on the dispatcher. When a wake invalidates it,
+                // wait for its slot to be freed and sample again instead of using the old answer.
                 if (current.Work.IsCompleted)
                 {
                     await current.Published.WaitAsync(token);
-                    if (current.Owner != owner)
+                    if (current.Owner != owner || current.Version != owner.SampleVersion)
                     {
                         continue;
                     }
@@ -608,6 +652,10 @@ internal sealed class AwakeSession : IDisposable
         }
         ResetSession();
         _provider.Dispose();
+        if (_provider is IAwakeResumeSource resume)
+        {
+            resume.Resumed -= OnResumed;
+        }
         if (_provider is IAwakeStatusSource source)
         {
             source.ProtectionLost -= OnProtectionLost;

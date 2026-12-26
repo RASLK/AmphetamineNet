@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Reflection;
 using Avalonia;
 
 namespace AmphetamineNet;
@@ -24,8 +23,16 @@ sealed class Program
         try
         {
             if (OperatingSystem.IsMacOS() && !RelaunchWithCvDisplayLinkFixIfNeeded(args))
+            {
                 return;
+            }
 
+            // Only the actual UI process owns the session, never the macOS relaunch parent.
+            using var instance = TryEnter("com.raslk.amphetaminenet");
+            if (instance is null)
+            {
+                return;
+            }
             BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         }
         catch (Exception ex)
@@ -33,6 +40,22 @@ sealed class Program
             Log($"Main FATAL: {ex}");
             throw;
         }
+    }
+
+    /// <summary>The OS releases the last handle even on a crash. No thread owns the mutex.</summary>
+    internal static Mutex? TryEnter(string name)
+    {
+        var handle = new Mutex(false, name, new NamedWaitHandleOptions
+        {
+            CurrentUserOnly = true,
+            CurrentSessionOnly = false,
+        }, out var created);
+        if (created)
+        {
+            return handle;
+        }
+        handle.Dispose();
+        return null;
     }
 
     public static AppBuilder BuildAvaloniaApp()
@@ -109,24 +132,31 @@ sealed class Program
 
     private static string? FindCvFixDylib()
     {
-        var candidates = new List<string>();
-
-        var asmDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
-        if (!string.IsNullOrEmpty(asmDir))
-            candidates.Add(Path.Combine(asmDir, DylibName));
-
-        var processDir = Path.GetDirectoryName(Environment.ProcessPath);
-        if (!string.IsNullOrEmpty(processDir))
-            candidates.Add(Path.Combine(processDir, DylibName));
-
-        // Dev: Native/ next to the project
-        if (!string.IsNullOrEmpty(asmDir))
+        // Assembly.Location is empty for the single-file app in a DMG.
+        var appDirectory = AppContext.BaseDirectory;
+        var library = Path.Combine(appDirectory, DylibName);
+        if (File.Exists(library))
         {
-            candidates.Add(Path.GetFullPath(Path.Combine(asmDir, "..", "..", "..", "..", "Native", DylibName)));
-            candidates.Add(Path.GetFullPath(Path.Combine(asmDir, "..", "..", "..", "Native", DylibName)));
+            return library;
         }
 
-        return candidates.FirstOrDefault(File.Exists);
+        if (Path.GetDirectoryName(Environment.ProcessPath) is { } processDirectory)
+        {
+            library = Path.Combine(processDirectory, DylibName);
+            if (File.Exists(library))
+            {
+                return library;
+            }
+        }
+
+        // Development builds can also place the library in the project's Native directory.
+        library = Path.GetFullPath(Path.Combine(appDirectory, "..", "..", "..", "..", "Native", DylibName));
+        if (File.Exists(library))
+        {
+            return library;
+        }
+        library = Path.GetFullPath(Path.Combine(appDirectory, "..", "..", "..", "Native", DylibName));
+        return File.Exists(library) ? library : null;
     }
 
     private static string? ResolveExecutablePath()
@@ -140,11 +170,7 @@ sealed class Program
         if (fileName.Equals("dotnet", StringComparison.OrdinalIgnoreCase) ||
             fileName.Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase))
         {
-            var asmDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
-            if (string.IsNullOrEmpty(asmDir))
-                return null;
-
-            var app = Path.Combine(asmDir, "AmphetamineNet");
+            var app = Path.Combine(AppContext.BaseDirectory, "AmphetamineNet");
             return File.Exists(app) ? app : null;
         }
 

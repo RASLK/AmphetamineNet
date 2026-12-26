@@ -19,8 +19,11 @@ permissions:
 
 jobs:
   version:
-    name: Resolve next stable patch
+    name: Resolve stable patch
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
     outputs:
       version: ${{ steps.bump.outputs.version }}
       tag: ${{ steps.bump.outputs.tag }}
@@ -29,22 +32,28 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Compute next patch version
+      - name: Reuse the commit's stable tag or compute the next patch
         id: bump
+        shell: bash
         run: |
           set -euo pipefail
 
-          LATEST="$(git tag -l 'v*' | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/' | sort -V | tail -n1)"
-          if [[ -z "$LATEST" ]]; then
-            NEXT="v1.0.0"
-          else
-            V="${LATEST#v}"
-            IFS='.' read -r MAJOR MINOR PATCH <<< "$V"
-            NEXT="v${MAJOR}.${MINOR}.$((10#$PATCH + 1))"
+          latest_stable_tag() {
+            git tag --list 'v*' "$@" | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/' | sort -V | tail -n1
+          }
+
+          NEXT="$(latest_stable_tag --points-at "$GITHUB_SHA")"
+          if [[ -z "$NEXT" ]]; then
+            LATEST="$(latest_stable_tag)"
+            if [[ -z "$LATEST" ]]; then
+              NEXT="v1.0.0"
+            else
+              IFS='.' read -r MAJOR MINOR PATCH <<< "${LATEST#v}"
+              NEXT="v${MAJOR}.${MINOR}.$((10#$PATCH + 1))"
+            fi
           fi
 
-          echo "Latest tag: ${LATEST:-<none>} -> next tag: ${NEXT}"
-
+          echo "Release tag: ${NEXT}"
           echo "tag=${NEXT}" >> "$GITHUB_OUTPUT"
           echo "version=${NEXT#v}" >> "$GITHUB_OUTPUT"
 
@@ -63,12 +72,26 @@ jobs:
   tag:
     needs: [version, ci, macos]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
       - name: Tag the tested commit
         env:
           TAG: ${{ needs.version.outputs.tag }}
-        run: git push origin "$GITHUB_SHA:refs/tags/$TAG"
+        shell: bash
+        run: |
+          refs="$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}")"
+          if [[ -z "$refs" ]]; then
+            git push origin "$GITHUB_SHA:refs/tags/$TAG"
+          else
+            # ls-remote returns both the ref and its peeled commit for an annotated tag.
+            target="$(awk '$2 ~ /\^\{\}$/ { peeled=$1; next } { ref=$1 } END { print (peeled ? peeled : ref) }' <<< "$refs")"
+            if [[ "$target" != "$GITHUB_SHA" ]]; then
+              echo "Tag $TAG points to a different commit" >&2
+              exit 1
+            fi
+            echo "Tag $TAG already points to the tested commit"
+          fi
 
   release:
     needs: [version, tag]

@@ -57,6 +57,8 @@ static void ShowFixture(AmphetamineStatusItem *host, State state, Theme theme, i
 }
 
 static int EarlyClicks;
+static int QuickClicks;
+static BOOL AcceptQuickClick;
 static int AppearanceEvents;
 static void CountAppearance(__unused int32_t reduced)
 {
@@ -66,6 +68,18 @@ static void EarlyClick(int32_t x, int32_t y, int32_t width, int32_t height)
 {
     Require(x == 0 && y == 0 && width == 0 && height == 0, @"", "unlaid-out click returned a concrete anchor");
     EarlyClicks++;
+}
+
+static int32_t QuickClick(void)
+{
+    QuickClicks++;
+    return AcceptQuickClick;
+}
+
+static NSEvent *MouseUp(NSEventType type, NSEventModifierFlags modifiers)
+{
+    return [NSEvent mouseEventWithType:type location:NSZeroPoint modifierFlags:modifiers timestamp:0
+                        windowNumber:0 context:nil eventNumber:0 clickCount:1 pressure:0];
 }
 
 static void VerifyAnchors(AmphetamineStatusItem *host)
@@ -82,6 +96,29 @@ static void VerifyAnchors(AmphetamineStatusItem *host)
     host.click = EarlyClick;
     [host pressed:host.item.button];
     Require(EarlyClicks == 1, @"", "early click was dropped");
+}
+
+static void VerifyQuickClicks(AmphetamineStatusItem *host)
+{
+    NSStatusBarButton *button = host.item.button;
+    NSEvent *right = MouseUp(NSEventTypeRightMouseUp, 0);
+    [host pressed:button event:right];
+    Require(EarlyClicks == 2, @"", "unconfigured right click did not fall back");
+
+    host.quickClick = QuickClick;
+    [host pressed:button event:right];
+    Require(QuickClicks == 1 && EarlyClicks == 3, @"", "declined quick click did not fall back");
+
+    AcceptQuickClick = YES;
+    [host pressed:button event:right];
+    [host pressed:button event:MouseUp(NSEventTypeLeftMouseUp, NSEventModifierFlagOption)];
+    [host pressed:button event:MouseUp(NSEventTypeLeftMouseUp, NSEventModifierFlagControl)];
+    Require(QuickClicks == 4 && EarlyClicks == 3, @"", "quick click was lost or toggled the flyout");
+
+    [host pressed:button event:MouseUp(NSEventTypeLeftMouseUp, 0)];
+    [host pressed:button event:MouseUp(NSEventTypeLeftMouseUp, NSEventModifierFlagShift)];
+    [host pressed:button event:nil];
+    Require(QuickClicks == 4 && EarlyClicks == 6, @"", "ordinary or keyboard click became a quick click");
 }
 
 static void VerifyFoldPixels(void)
@@ -627,6 +664,7 @@ int main(void)
         host.item = item;
         Require(item.button.window == nil && item.statusBar == nil, @"", "fixture must remain offscreen");
         VerifyAnchors(host);
+        VerifyQuickClicks(host);
         host.motion = CountAppearance;
         [host motionChanged:nil];
         for (NSInteger i = 0; i < 60; i++) {
@@ -677,8 +715,8 @@ int main(void)
         ShowFixture(host, Timed, Forest, 3, 0, 0);
         Require(NSEqualRects(idle, SetTimer(host, @"", NO)), @"", "hidden countdown did not use the full scene");
         VerifyLandscape(host.preview);
-        puts("PASS timer title pixels and layout, hosted artwork and fallback, hinge, panorama, 18 themes and cache, one-second motion and loop continuity, hover, lid and 1x option contrast, Fold cache and glass, contrast notifications, startup and "
-             "multi-screen anchors");
+        puts("PASS timer title pixels and layout, hosted artwork and fallback, hinge, panorama, 18 themes and cache, one-second motion and loop continuity, hover, lid and 1x option contrast, Fold cache and glass, contrast notifications, quick clicks, "
+             "startup and multi-screen anchors");
     }
     return EXIT_SUCCESS;
 }

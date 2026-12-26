@@ -2,12 +2,13 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
+using Avalonia.Rendering.SceneGraph;
 
 namespace AmphetamineNet.Views;
 
 /// <summary>Retained vectors in a 210 × 148 canvas shared by the header and theme previews.
 /// The session supplies the deadline and phase independently, including when its clock is stopped.</summary>
-internal sealed partial class ThemeLandscape : Control
+internal sealed partial class ThemeLandscape : Decorator
 {
     private static Aurora? _aurora;
     private static Ocean? _ocean;
@@ -22,6 +23,7 @@ internal sealed partial class ThemeLandscape : Control
     private static Balloon? _balloon;
     private static Ink? _ink;
     private Scene? _scene;
+    private RailLayers? _railLayers;
     private double? _elapsed;
     private double _phase;
 
@@ -43,6 +45,15 @@ internal sealed partial class ThemeLandscape : Control
             "ink" => _ink ??= new Ink(),
             _ => null,
         };
+        if (_scene is Rail rail && _railLayers is null)
+        {
+            _railLayers = new RailLayers(rail);
+            Child = _railLayers;
+        }
+        if (_railLayers is not null)
+        {
+            _railLayers.IsVisible = _scene is Rail;
+        }
         IsVisible = _scene is not null;
         InvalidateVisual();
     }
@@ -51,7 +62,14 @@ internal sealed partial class ThemeLandscape : Control
     {
         _elapsed = elapsed;
         _phase = phase;
-        InvalidateVisual();
+        if (_scene is Rail)
+        {
+            _railLayers!.SetFrame(elapsed, phase);
+        }
+        else
+        {
+            InvalidateVisual();
+        }
     }
 
     public override void Render(DrawingContext context) => _scene?.Draw(context, _elapsed, _phase);
@@ -390,8 +408,8 @@ internal sealed partial class ThemeLandscape : Control
 
     private sealed class City : Scene
     {
-        private readonly IBrush[] _amberWindows = WindowShades(0xFFFBD08A);
-        private readonly IBrush[] _roseWindows = WindowShades(0xFFF0A16D);
+        private static readonly IImmutableBrush[] AmberWindows = WindowShades(0xFFFBD08A);
+        private static readonly IImmutableBrush[] RoseWindows = WindowShades(0xFFF0A16D);
         private readonly IBrush _headlight = ColorBrush(0xFFFFE3AB);
         private readonly IBrush _taillight = ColorBrush(0xFFE59180);
         private readonly IBrush _headlightGlow = Glow(0xA2FFCC77, 0x00FFCC77);
@@ -413,27 +431,7 @@ internal sealed partial class ThemeLandscape : Control
         public override void Draw(DrawingContext context, double? elapsed, double phase)
         {
             _buildings.Draw(context);
-            var evening = elapsed ?? .62;
-            for (var b = 0; b < Buildings.Length; b++)
-            {
-                var (x, y, columns, floors) = Buildings[b];
-                for (var row = 0; row < floors; row++)
-                {
-                    for (var column = 0; column < columns; column++)
-                    {
-                        var number = row * 11 + column * 23 + b * 17;
-                        var threshold = .20 + .61 * evening;
-                        if (number % 5 == 0)
-                        {
-                            threshold += .29 * Math.Sin(phase * (4 + b % 2) + column + row * .43);
-                        }
-                        var intensity = Math.Clamp((threshold - number * 13 % 47 / 47d) * 4 + .3, 0, 1);
-                        var shades = number % 3 == 0 ? _roseWindows : _amberWindows;
-                        var shade = shades[(int)Math.Round(intensity * (shades.Length - 1))];
-                        context.DrawRectangle(shade, null, new Rect(x + column * 5, y + row * 4.65, 2.3, 1.75));
-                    }
-                }
-            }
+            context.Custom(new WindowLights(elapsed ?? .62, phase));
             for (var car = 0; car < 4; car++)
             {
                 var traffic = Fraction(phase / Math.Tau * (car % 2 + 4) + car * .39);
@@ -449,11 +447,43 @@ internal sealed partial class ThemeLandscape : Control
             context.DrawEllipse(_taillight, null, new Point(200, 31), 1.35, 1.35);
         }
 
-        private static IBrush[] WindowShades(uint warm)
+        private sealed class WindowLights(double evening, double phase) : ICustomDrawOperation
+        {
+            public Rect Bounds => new(89, 67, 119, 49);
+            public bool HitTest(Point point) => false;
+            public bool Equals(ICustomDrawOperation? other) => ReferenceEquals(this, other);
+            public void Dispose() { }
+
+            public void Render(ImmediateDrawingContext context)
+            {
+                for (var b = 0; b < Buildings.Length; b++)
+                {
+                    var (x, y, columns, floors) = Buildings[b];
+                    for (var row = 0; row < floors; row++)
+                    {
+                        for (var column = 0; column < columns; column++)
+                        {
+                            var number = row * 11 + column * 23 + b * 17;
+                            var threshold = .20 + .61 * evening;
+                            if (number % 5 == 0)
+                            {
+                                threshold += .29 * Math.Sin(phase * (4 + b % 2) + column + row * .43);
+                            }
+                            var intensity = Math.Clamp((threshold - number * 13 % 47 / 47d) * 4 + .3, 0, 1);
+                            var shades = number % 3 == 0 ? RoseWindows : AmberWindows;
+                            var shade = shades[(int)Math.Round(intensity * (shades.Length - 1))];
+                            context.DrawRectangle(shade, null, new Rect(x + column * 5, y + row * 4.65, 2.3, 1.75));
+                        }
+                    }
+                }
+            }
+        }
+
+        private static IImmutableBrush[] WindowShades(uint warm)
         {
             const uint dim = 0xB6587182;
             const int levels = 16;
-            var shades = new IBrush[levels];
+            var shades = new IImmutableBrush[levels];
             for (var index = 0; index < shades.Length; index++)
             {
                 uint Blend(int shift)
@@ -462,7 +492,7 @@ internal sealed partial class ThemeLandscape : Control
                     var end = (int)(warm >> shift & 255);
                     return (uint)(start + (end - start) * index / (levels - 1)) << shift;
                 }
-                shades[index] = ColorBrush(Blend(24) | Blend(16) | Blend(8) | Blend(0));
+                shades[index] = new ImmutableSolidColorBrush(Blend(24) | Blend(16) | Blend(8) | Blend(0));
             }
             return shades;
         }

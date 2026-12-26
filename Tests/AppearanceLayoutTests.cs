@@ -149,8 +149,14 @@ public sealed class AppearanceLayoutTests(ITestOutputHelper output)
 
         await WaitUntil(() => Find<Control>(panel, "PanelBody").RenderTransform is null);
         panel.MouseMove(Center(panel, done));
+        // Input dispatch can include rendering on a loaded host. Record the phases at
+        // the actual focus/hover boundary, then verify progression on subsequent ticks.
+        double? winterAtFocus = null, lightAtEntry = null, winterAtExit = null;
+        winterTile.GotFocus += (_, _) => winterAtFocus = winter.TimeSeconds;
+        lightTile.PointerEntered += (_, _) => lightAtEntry = lightPreview.PhaseSeconds;
+        lightTile.PointerExited += (_, _) => winterAtExit = winter.TimeSeconds;
         Assert.True(winterTile.Focus(NavigationMethod.Tab));
-        Assert.Equal(0, winter.TimeSeconds);
+        Assert.Equal(0d, winterAtFocus);
         await WaitUntil(() => winter.TimeSeconds > 0);
         Assert.Equal(0, lightPreview.PhaseSeconds);
         Assert.Equal("dark", main.Theme);
@@ -158,14 +164,14 @@ public sealed class AppearanceLayoutTests(ITestOutputHelper output)
         panel.MouseMove(Center(panel, lightTile));
         Assert.True(lightTile.IsPointerOver);
         var pausedWinter = winter.TimeSeconds;
-        Assert.Equal(0, lightPreview.PhaseSeconds);
+        Assert.Equal(0d, lightAtEntry);
         await WaitUntil(() => lightPreview.PhaseSeconds > 0);
         Assert.Equal(pausedWinter, winter.TimeSeconds);
         Assert.True(winterTile.IsFocused);
 
         panel.MouseMove(Center(panel, done));
         var pausedLight = lightPreview.PhaseSeconds;
-        Assert.Equal(pausedWinter, winter.TimeSeconds);
+        Assert.Equal(pausedWinter, winterAtExit);
         await WaitUntil(() => winter.TimeSeconds > pausedWinter);
         Assert.Equal(pausedLight, lightPreview.PhaseSeconds);
         Assert.Same(glyph, winterTile.GetVisualDescendants().OfType<Image>().Single().Source);

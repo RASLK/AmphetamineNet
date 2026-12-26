@@ -19,6 +19,8 @@ internal sealed partial class SessionPanel
     private CancellationTokenSource? _processRequest;
     private IReadOnlyList<ProcessChoice> _processes = [];
 
+    private bool CanChooseDuration => _main.CanStart || (_restart && !_main.IsBusy);
+
     internal Func<CancellationToken, IReadOnlyList<ProcessChoice>> ListProcesses { get; init; } = SessionSources.GetProcesses;
 
     private void InitializeModes()
@@ -231,7 +233,7 @@ internal sealed partial class SessionPanel
 
     private void SubmitTime()
     {
-        if (!_main.CanStart && !_restart)
+        if (!CanChooseDuration)
         {
             return;
         }

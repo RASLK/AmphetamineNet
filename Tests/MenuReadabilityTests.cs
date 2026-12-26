@@ -27,7 +27,9 @@ public sealed class MenuReadabilityTests(ITestOutputHelper output)
             Language = "ru", Theme = "light", AnimationsEnabled = false,
             AllowClosedLid = true, PreventDisplaySleep = true, OnlyOnMains = true,
         }) { ReadPower = () => true };
-        var panel = new SessionPanel(main, () => { }, () => { });
+        var login = LoginStartup.ForLinux(Path.GetTempPath(), null, null);
+        await using var preferences = new DesktopPreferences(main, null, true, () => { }, login);
+        var panel = new SessionPanel(main, () => { }, () => { }) { Preferences = preferences };
         var failures = new List<string>();
         double lowest = double.MaxValue, weakestTab = double.MaxValue, weakestSwitch = double.MaxValue;
         var count = 0;
@@ -71,6 +73,21 @@ public sealed class MenuReadabilityTests(ITestOutputHelper output)
                 using var gallery = CheckText("gallery");
                 CheckSwitch("MotionSwitch", gallery, false);
                 panel.ShowAppearance(false);
+            }
+            panel.OpenPreferences();
+            await preferences.Operation;
+            foreach (var theme in Appearance.Themes.Skip(1))
+            {
+                main.Theme = theme;
+                using var settings = CheckText("settings");
+            }
+            var page = Assert.IsType<PreferencesPage>(panel.PreferencesHost.Content);
+            page.StatusTab.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await preferences.Operation;
+            foreach (var theme in Appearance.Themes.Skip(1))
+            {
+                main.Theme = theme;
+                using var status = CheckText("status");
             }
             output.WriteLine($"{scale}x: {count} labels. Lowest contrast {lowest:0.000}, active tab {weakestTab:0.000}, switch {weakestSwitch:0.000}.");
             Assert.True(failures.Count == 0, string.Join(" | ", failures.Distinct().Take(15)));

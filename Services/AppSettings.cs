@@ -66,6 +66,8 @@ public sealed class AppSettings
 
     public bool OnlyOnMains { get; set; }
     public bool ShowTrayTimer { get; set; } = true;
+    public bool GlobalShortcutsEnabled { get; set; }
+    public string QuickAction { get; set; } = "menu";
 
     // Replace the entire array on edit. Queued settings snapshots retain the old array.
     [JsonInclude]
