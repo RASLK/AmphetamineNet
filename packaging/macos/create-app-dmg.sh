@@ -14,7 +14,7 @@ DYLIB_SRC="${5:-$(dirname "$SRC_BIN")/libcvdisplaylink_fix.dylib}"
 ARCHS="$(lipo -archs "$SRC_BIN")"
 [[ -n "$ARCHS" ]] || exit 1
 for arch in $ARCHS; do
-  lipo -verify_arch "$arch" "$DYLIB_SRC"
+  lipo "$DYLIB_SRC" -verify_arch "$arch"
 done
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"

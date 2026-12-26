@@ -77,9 +77,10 @@ jobs:
           arch=arm64
           if [[ "${{ matrix.rid }}" == osx-x64 ]]; then arch=x86_64; fi
           out="publish/${{ matrix.rid }}"
-          lipo -verify_arch "$arch" "$out/AmphetamineNet"
-          lipo -verify_arch "$arch" "$out/libcvdisplaylink_fix.dylib"
-          lipo -verify_arch "$arch" "obj/native/Release/${{ matrix.rid }}/libamphetamine_status_item.dylib"
+          # LLVM lipo treats every argument after -verify_arch as an architecture.
+          lipo "$out/AmphetamineNet" -verify_arch "$arch"
+          lipo "$out/libcvdisplaylink_fix.dylib" -verify_arch "$arch"
+          lipo "obj/native/Release/${{ matrix.rid }}/libamphetamine_status_item.dylib" -verify_arch "$arch"
 
       - name: Build DMG
         run: |
