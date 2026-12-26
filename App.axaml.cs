@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Threading;
 using AmphetamineNet.Native;
 using AmphetamineNet.Services;
 using AmphetamineNet.ViewModels;
@@ -15,6 +16,9 @@ public partial class App : Application
 {
     private IClassicDesktopStyleApplicationLifetime? _desktop;
     private MainViewModel? _main;
+    private SharedPowerRequests? _power;
+    private McpPipe? _mcp;
+    private Task _retiringMcp = Task.CompletedTask;
     private DesktopPreferences? _preferences;
     private TrayMenu? _tray;
     private MacStatusItem? _statusItem;
@@ -56,11 +60,15 @@ public partial class App : Application
                 // usual case the initial measurement already uses the normal idle layout.
                 var recovery = provider is MacKeepAwakeService mac
                     ? Task.Run(() => mac.CheckSleepRecovery(_lifetime.Token)) : null;
-                _main = new MainViewModel(provider, settings);
+                _power = new SharedPowerRequests(provider);
+                _main = new MainViewModel(_power.CreateClient(), settings);
+                _main.AttachAgents(_power, UiDispatch.Post);
+                _main.McpPreferenceChanged += UpdateMcp;
                 DataContext = _main;
                 _statusItem = OperatingSystem.IsMacOS() ? MacStatusItem.TryCreate(ToggleFlyout, OnStatusAppearance) : null;
                 _preferences = new DesktopPreferences(_main, provider as MacKeepAwakeService,
                     _statusItem != null, () => ShowPanel());
+                _preferences.ShortcutSucceeded += OnShortcutSucceeded;
                 _main.BlockStartup(recovery != null &&
                     (!recovery.IsCompletedSuccessfully || recovery.Result != MacSleepRecoveryStatus.None));
                 if (_statusItem is not null)
@@ -116,6 +124,7 @@ public partial class App : Application
             return;
         }
         var shortcuts = _preferences.RestoreShortcutsAsync();
+        UpdateMcp();
         if (_preferences.Recovery != MacSleepRecoveryStatus.None)
         {
             if (_panel?.IsVisible != true)
@@ -129,11 +138,35 @@ public partial class App : Application
         await Task.WhenAll(_main!.StartConfiguredSessionAsync(), shortcuts);
     }
 
+    private void UpdateMcp()
+    {
+        if (!_exiting && _main is { EnableMcp: true })
+        {
+            _mcp ??= new McpPipe((call, token) => Dispatcher.UIThread.InvokeAsync<McpReply>(() =>
+                !_exiting
+                    ? _main.HandleAgentCallAsync(call, token)
+                    : Task.FromResult(McpReply.Error("unavailable", "Check Settings and sleep recovery in the desktop app."))));
+        }
+        else if (_mcp is not null)
+        {
+            _retiringMcp = Task.WhenAll(_retiringMcp, _mcp.DisposeAsync().AsTask());
+            _mcp = null;
+        }
+    }
+
     private void UpdateQuickAction()
     {
         if (_statusItem != null)
         {
             _statusItem.QuickAction = _main!.QuickAction == "menu" ? null : _preferences!.RunQuickAction;
+        }
+    }
+
+    private void OnShortcutSucceeded(string message)
+    {
+        if (!_exiting && _statusItem is not null && _panel?.IsVisible != true)
+        {
+            _statusItem.ShowFeedback(Localization.T(message), _main!.MotionEnabled);
         }
     }
 
@@ -459,7 +492,14 @@ public partial class App : Application
         {
             return;
         }
+        if (_main.HasAgentJobs)
+        {
+            ShowPanel();
+            _panel?.ShowAgentJobsForExit();
+            return;
+        }
         _exiting = true;
+        UpdateMcp();
         _pendingTrayClick?.Dispose();
         _pendingTrayClick = null;
         _custom?.Close();
@@ -469,13 +509,31 @@ public partial class App : Application
             await _preferences.DisposeAsync();
             _preferences = null;
         }
+        await _retiringMcp;
         if (!await _main.CloseAsync())
         {
             _exiting = false;
+            UpdateMcp();
             ShowPanel();
             return;
         }
 
+        if (_power is not null)
+        {
+            try
+            {
+                await Task.Run(_power.Dispose);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write($"Power cleanup failed ({ex.GetType().Name}).");
+                _exiting = false;
+                _main.ReportCleanupFailure();
+                ShowPanel();
+                return;
+            }
+        }
+        _main.McpPreferenceChanged -= UpdateMcp;
         if (_preferences != null)
         {
             await _preferences.DisposeAsync();

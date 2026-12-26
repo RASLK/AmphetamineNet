@@ -2,19 +2,29 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="AmphetamineNet.Views.ProfilePicker" x:ClassModifier="internal">
     <UserControl.Styles>
+        <Style Selector="ListBoxItem.profile-row">
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+        </Style>
         <Style Selector="ListBoxItem.profile-row /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="CornerRadius" Value="9" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="{DynamicResource PanelLine}" />
             <Setter Property="BorderThickness" Value="1" />
         </Style>
-        <Style Selector="ListBoxItem.profile-row:pointerover:not(:selected) /template/ ContentPresenter#PART_ContentPresenter">
+        <Style Selector="ListBoxItem.profile-row:not(:disabled) /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Foreground" Value="{DynamicResource PanelInk}" />
+        </Style>
+        <Style Selector="ListBoxItem.profile-row:pointerover:not(:disabled):not(:selected) /template/ ContentPresenter#PART_ContentPresenter,
+                         ListBoxItem.profile-row:pressed:not(:disabled):not(:selected) /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource PanelSecondary}" />
             <Setter Property="BorderBrush" Value="{DynamicResource PanelMuted}" />
         </Style>
-        <Style Selector="ListBoxItem.profile-row:selected /template/ ContentPresenter#PART_ContentPresenter">
+        <Style Selector="ListBoxItem.profile-row:selected:not(:disabled) /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource PanelTint}" />
             <Setter Property="BorderBrush" Value="{DynamicResource PanelAccent}" />
+        </Style>
+        <Style Selector="ListBoxItem.profile-row:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderBrush" Value="{DynamicResource PanelInk}" />
         </Style>
         <Style Selector="Button.panel.profile-run">
             <Setter Property="Background" Value="Transparent" />
@@ -24,6 +34,7 @@
             <Setter Property="CornerRadius" Value="6" />
             <Setter Property="FontSize" Value="12" />
             <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
         </Style>
         <Style Selector="Window.motion Button.panel.profile-run /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Transitions" Value="{x:Null}" />
@@ -38,6 +49,9 @@
         </Style>
         <Style Selector="Button.panel.profile-run:pressed /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Foreground" Value="{DynamicResource PanelHover}" />
+        </Style>
+        <Style Selector="Button.panel.profile-run:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderBrush" Value="{DynamicResource PanelInk}" />
         </Style>
         <Style Selector="Window.motion Border.profile-pane[IsVisible=True]">
             <Style.Animations>

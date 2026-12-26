@@ -19,6 +19,7 @@ internal sealed partial class SessionPanel
     private void RefreshPreferencesLanguage()
     {
         var title = Localization.T("prefs.title");
+        PreferencesText.Text = title;
         ToolTip.SetTip(PreferencesButton, title);
         AutomationProperties.SetName(PreferencesButton, title);
         (PreferencesHost.Content as PreferencesPage)?.Refresh();

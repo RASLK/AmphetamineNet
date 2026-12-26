@@ -19,10 +19,10 @@ internal sealed class PowerProtect
     private static readonly TimeSpan TerminationTimeout = TimeSpan.FromSeconds(2);
     private Process? _pendingSleepCommand;
 
-    public bool EnsureInstalled(Action? prepare, Action? finish, CancellationToken cancellationToken)
+    public bool EnsureInstalled(bool allowAuthorization, Action? prepare, Action? finish, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!File.Exists(SudoersPath) && !TryInstall(prepare, finish, cancellationToken))
+        if (!File.Exists(SudoersPath) && (!allowAuthorization || !TryInstall(prepare, finish, cancellationToken)))
         {
             return false;
         }

@@ -115,6 +115,154 @@ public sealed class MacKeepAwakeServiceTests
     }
 
     [Fact]
+    public void AgentLidStaysPartialUntilAnExplicitManualRequestAuthorizesIt()
+    {
+        var power = new FakePower();
+        using var shared = new SharedPowerRequests(CreateProvider(power));
+        using var manual = shared.CreateClient();
+        using var agent = shared.CreateClient(allowAuthorization: false);
+
+        Assert.True(manual.Apply(WithDisplay, default).DisplayAwake);
+        var assertionIds = power.Assertions.Keys.ToArray();
+        Assert.False(agent.Apply(WithClosedLid, default).ClosedLid);
+        Assert.False(agent.Apply(WithClosedLid, default).ClosedLid);
+        Assert.False(power.HelperInstalled);
+        Assert.Equal(0, power.AuthorizationAttempts);
+        Assert.Empty(power.SleepWrites);
+        Assert.Empty(power.ClamshellWrites);
+        Assert.Equal(assertionIds, power.Assertions.Keys);
+
+        var options = new AwakeOptions(AllowClosedLid: true, PreventDisplaySleep: true);
+        Assert.Equal(new AppliedAwakeOptions(true, true), manual.Apply(options, default));
+        Assert.True(power.HelperInstalled);
+        Assert.Equal(1, power.AuthorizationAttempts);
+        Assert.True(((ILiveAwakeOptions)agent).CurrentApplied.ClosedLid);
+        Assert.True(manual.Apply(WithDisplay, default).DisplayAwake);
+        Assert.Single(power.SleepWrites);
+
+        agent.Release();
+        Assert.Equal(new[] { true, false }, power.SleepWrites);
+        Assert.Equal(assertionIds, power.Assertions.Keys);
+        Assert.Equal(new AppliedAwakeOptions(false, true), ((ILiveAwakeOptions)manual).CurrentApplied);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AgentUsesAnInstalledHelperOnlyWhenItsCommandsAreAuthorized(bool usable)
+    {
+        var power = new FakePower { HelperInstalled = true, HelperUsable = usable };
+        using var shared = new SharedPowerRequests(CreateProvider(power));
+        using var agent = shared.CreateClient(allowAuthorization: false);
+
+        Assert.Equal(new AppliedAwakeOptions(usable, true),
+            agent.Apply(new AwakeOptions(AllowClosedLid: true, PreventDisplaySleep: true), default));
+        Assert.Equal(3, power.Assertions.Count);
+        Assert.Equal(0, power.AuthorizationAttempts);
+        Assert.Equal(usable ? new[] { true } : [], power.SleepWrites);
+        Assert.Equal(usable ? new[] { true } : [], power.ClamshellWrites);
+    }
+
+    [Fact]
+    public void AddingDisplayDoesNotRecheckOrReleaseAnAcceptedLidRequest()
+    {
+        var power = new FakePower { HelperInstalled = true };
+        using var shared = new SharedPowerRequests(CreateProvider(power));
+        using var manual = shared.CreateClient();
+        using var agent = shared.CreateClient(allowAuthorization: false);
+
+        Assert.True(manual.Apply(WithClosedLid, default).ClosedLid);
+        var sleepReads = power.SleepReads;
+        var systemIds = power.Assertions.Keys.ToArray();
+        power.NextSleepRead = new(true, null);
+        Assert.True(agent.Apply(WithDisplay, default).DisplayAwake);
+        power.NextSleepRead = null;
+
+        Assert.True(((ILiveAwakeOptions)manual).CurrentApplied.ClosedLid);
+        Assert.Equal(sleepReads, power.SleepReads);
+        Assert.Equal(0, power.AuthorizationAttempts);
+        Assert.Equal(new[] { true }, power.SleepWrites);
+        Assert.Equal(new[] { true }, power.ClamshellWrites);
+        Assert.All(systemIds, id => Assert.Contains(id, power.Assertions.Keys));
+    }
+
+    [Fact]
+    public void ReleasingDisplayKeepsARemainingLidRequestWithoutRechecking()
+    {
+        var power = new FakePower { SleepState = new(true, true) };
+        using var shared = new SharedPowerRequests(CreateProvider(power));
+        using var manual = shared.CreateClient();
+        using var agent = shared.CreateClient(allowAuthorization: false);
+
+        Assert.True(manual.Apply(WithClosedLid, default).ClosedLid);
+        var systemIds = power.Assertions.Keys.ToArray();
+        Assert.True(agent.Apply(WithDisplay, default).DisplayAwake);
+        var sleepReads = power.SleepReads;
+        power.NextSleepRead = new(true, null);
+        agent.Release();
+        power.NextSleepRead = null;
+
+        Assert.True(((ILiveAwakeOptions)manual).CurrentApplied.ClosedLid);
+        Assert.Equal(sleepReads, power.SleepReads);
+        Assert.Equal(0, power.AuthorizationAttempts);
+        Assert.Empty(power.SleepWrites);
+        Assert.Empty(power.ClamshellWrites);
+        Assert.Equal(systemIds, power.Assertions.Keys);
+    }
+
+    [Fact]
+    public void DisplayChangesAfterAnUnconfirmedHeartbeatKeepTheLidRequestRetryable()
+    {
+        var power = new FakePower { HelperInstalled = true };
+        var clock = new ManualClock();
+        using var shared = new SharedPowerRequests(new MacKeepAwakeService(power, clock, new MemoryJournal()));
+        using var manual = shared.CreateClient();
+        using var agent = shared.CreateClient(allowAuthorization: false);
+
+        Assert.True(manual.Apply(WithClosedLid, default).ClosedLid);
+        power.NextSleepRead = new(true, null);
+        clock.Current.FireQueuedCallback();
+        Assert.True(((IAwakeStatusSource)manual).IsProtectionLost);
+
+        Assert.True(agent.Apply(WithDisplay, default).DisplayAwake);
+        agent.Release();
+        Assert.True(((IAwakeStatusSource)manual).IsProtectionLost);
+        Assert.Equal(new[] { true }, power.SleepWrites);
+        Assert.Equal(new[] { true }, power.ClamshellWrites);
+
+        Assert.True(manual.Apply(WithClosedLid, default).ClosedLid);
+        Assert.False(((IAwakeStatusSource)manual).IsProtectionLost);
+        Assert.Equal(new[] { true }, power.SleepWrites);
+        Assert.DoesNotContain(false, power.ClamshellWrites);
+    }
+
+    [Fact]
+    public void AgentRollbackDoesNotAuthorizeWhenExternalLidProtectionDisappears()
+    {
+        var power = new FakePower { SleepState = new(true, true) };
+        using var stop = new CancellationTokenSource();
+        using var shared = new SharedPowerRequests(CreateProvider(power));
+        using var manual = shared.CreateClient();
+        using var agent = shared.CreateClient(allowAuthorization: false);
+
+        Assert.True(agent.Apply(WithClosedLid, default).ClosedLid);
+        Assert.True(manual.Apply(WithDisplay, default).DisplayAwake);
+        var assertionIds = power.Assertions.Keys.ToArray();
+        power.OnCloseClamshellConnection = () =>
+        {
+            power.SleepState = new(false, false);
+            stop.Cancel();
+        };
+
+        Assert.ThrowsAny<OperationCanceledException>(() => agent.Apply(SystemOnly, stop.Token));
+        Assert.False(((ILiveAwakeOptions)agent).CurrentApplied.ClosedLid);
+        Assert.True(((ILiveAwakeOptions)manual).CurrentApplied.DisplayAwake);
+        Assert.Equal(0, power.AuthorizationAttempts);
+        Assert.Empty(power.SleepWrites);
+        Assert.Equal(assertionIds, power.Assertions.Keys);
+    }
+
+    [Fact]
     public void CancellationDuringAuthorizationCompletesUiCleanupWithoutASecondPromptOrWrites()
     {
         using var cancellation = new CancellationTokenSource();
@@ -640,9 +788,13 @@ public sealed class MacKeepAwakeServiceTests
         public int SleepReads { get; private set; }
         public string? RejectAssertion { get; set; }
         public MacSleepState SleepState { get; set; } = new(false, false);
+        public MacSleepState? NextSleepRead { get; set; }
         public bool HasPendingCommand { get; set; }
+        public bool HelperInstalled { get; set; }
+        public bool HelperUsable { get; set; } = true;
         public Func<CancellationToken, bool> Authorize { get; set; } = _ => true;
         public Action? BeforeSleepCommand { get; set; }
+        public Action? OnCloseClamshellConnection { get; set; }
         public Func<bool, CancellationToken, bool>? WriteSleep { get; set; }
         public Func<bool, CancellationToken, bool>? WriteClamshell { get; set; }
 
@@ -663,7 +815,9 @@ public sealed class MacKeepAwakeServiceTests
         public MacSleepState ReadSleepState()
         {
             SleepReads++;
-            return SleepState;
+            var state = NextSleepRead ?? SleepState;
+            NextSleepRead = null;
+            return state;
         }
 
         public MacSleepState ReadSleepState(bool expectedDisabled, CancellationToken cancellationToken)
@@ -679,16 +833,30 @@ public sealed class MacKeepAwakeServiceTests
             return WriteClamshell?.Invoke(disable, cancellationToken) ?? true;
         }
 
-        public void CloseClamshellConnection() => CloseCalls++;
+        public void CloseClamshellConnection()
+        {
+            CloseCalls++;
+            OnCloseClamshellConnection?.Invoke();
+        }
 
-        public bool EnsurePowerProtect(Action? prepare, Action? finish, CancellationToken cancellationToken)
+        public bool EnsurePowerProtect(bool allowAuthorization, Action? prepare, Action? finish, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (HelperInstalled)
+            {
+                return HelperUsable;
+            }
+            if (!allowAuthorization)
+            {
+                return false;
+            }
+
             AuthorizationAttempts++;
             prepare?.Invoke();
             try
             {
-                return Authorize(cancellationToken);
+                HelperInstalled = Authorize(cancellationToken);
+                return HelperInstalled && HelperUsable;
             }
             finally
             {

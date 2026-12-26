@@ -155,6 +155,9 @@ static void FadeButton(NSStatusBarButton *button, double seconds)
 @property(nonatomic, strong) NSTrackingArea *trackingArea;
 @property(nonatomic, assign) BOOL pointerInside;
 @property(nonatomic, strong) NSBitmapImageRep *preview;
+@property(nonatomic, strong) NSPanel *feedback;
+@property(nonatomic, strong) NSTimer *feedbackTimer;
+- (void)configureClicks:(NSStatusBarButton *)button;
 - (void)pressed:(NSStatusBarButton *)button;
 - (void)showFrame:(FoldFrame)frame transition:(BOOL)transition;
 - (void)placeGlass;
@@ -439,6 +442,13 @@ static BOOL ReadButtonBounds(NSStatusBarButton *button, int32_t *x, int32_t *y, 
     [self reportHover:NO];
 }
 
+- (void)configureClicks:(NSStatusBarButton *)button
+{
+    button.target = self;
+    button.action = @selector(pressed:);
+    [button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
+}
+
 - (void)pressed:(NSStatusBarButton *)button
 {
     [self pressed:button event:NSApp.currentEvent];
@@ -446,10 +456,18 @@ static BOOL ReadButtonBounds(NSStatusBarButton *button, int32_t *x, int32_t *y, 
 
 - (void)pressed:(NSStatusBarButton *)button event:(NSEvent *)event
 {
-    BOOL modified = event != nil && event.type == NSEventTypeLeftMouseUp &&
-        (event.modifierFlags & (NSEventModifierFlagOption | NSEventModifierFlagControl)) != 0;
-    if ((modified || (event != nil && event.type == NSEventTypeRightMouseUp)) &&
-        self.quickClick != NULL && self.quickClick()) {
+    [self.feedbackTimer invalidate];
+    [self.feedback orderOut:nil];
+    self.feedback = nil;
+    // AppKit sends one action on release. Option can be released before the
+    // mouse button. Only consult the cell's saved press for this left click.
+    NSEventModifierFlags modifiers = event.modifierFlags;
+    if (event.type == NSEventTypeLeftMouseUp) {
+        modifiers |= button.cell.mouseDownFlags;
+    }
+    BOOL modified = (event.type == NSEventTypeLeftMouseUp || event.type == NSEventTypeLeftMouseDown) &&
+        (modifiers & (NSEventModifierFlagOption | NSEventModifierFlagControl)) != 0;
+    if ((modified || event.type == NSEventTypeRightMouseUp) && self.quickClick != NULL && self.quickClick()) {
         return;
     }
 
@@ -506,9 +524,7 @@ void *amphetamine_status_item_create_fold_v11(StatusItemClick click, StatusItemH
         button.imagePosition = NSImageOnly;
         button.imageScaling = NSImageScaleNone;
         button.wantsLayer = YES;
-        button.target = host;
-        button.action = @selector(pressed:);
-        [button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
+        [host configureClicks:button];
 
         // AppKit tracks the visible rectangle even when the menu bar moves to a different display.
         NSTrackingAreaOptions options =
@@ -619,6 +635,84 @@ void amphetamine_status_item_set_text(void *handle, const char *tooltip, const c
     }
 }
 
+static NSRect ShortcutFeedbackFrame(NSRect anchor, NSRect screen, CGFloat width, CGFloat height)
+{
+    CGFloat x = MAX(NSMinX(screen) + 6, MIN(NSMidX(anchor) - width / 2, NSMaxX(screen) - width - 6));
+    return NSMakeRect(round(x), round(NSMinY(anchor) - height - 6), width, height);
+}
+
+// Keyboard feedback lives below the status item, without changing its width or taking focus.
+static NSPanel *ShortcutFeedbackPanel(NSString *text, NSRect anchor, NSRect screen)
+{
+    NSTextField *label = [NSTextField labelWithString:text];
+    label.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
+    [label sizeToFit];
+    CGFloat width = ceil(NSWidth(label.frame)) + 28;
+    CGFloat height = ceil(NSHeight(label.frame)) + 16;
+    NSRect frame = ShortcutFeedbackFrame(anchor, screen, width, height);
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:frame
+        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+        backing:NSBackingStoreBuffered defer:NO];
+    panel.opaque = NO;
+    panel.backgroundColor = NSColor.clearColor;
+    panel.hasShadow = YES;
+    panel.hidesOnDeactivate = NO;
+    panel.ignoresMouseEvents = YES;
+    panel.level = NSStatusWindowLevel;
+    panel.collectionBehavior = NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorCanJoinAllSpaces |
+        NSWindowCollectionBehaviorFullScreenAuxiliary;
+    NSVisualEffectView *surface = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
+    surface.material = NSVisualEffectMaterialPopover;
+    surface.state = NSVisualEffectStateActive;
+    surface.wantsLayer = YES;
+    surface.layer.cornerRadius = 11;
+    surface.layer.masksToBounds = YES;
+    [label setFrameOrigin:NSMakePoint(14, 8)];
+    [surface addSubview:label];
+    panel.contentView = surface;
+    return panel;
+}
+
+void amphetamine_status_item_shortcut_feedback(void *handle, const char *message, int32_t animate)
+{
+    @autoreleasepool {
+        AmphetamineStatusItem *host = (__bridge AmphetamineStatusItem *)handle;
+        NSStatusBarButton *button = host.item.button;
+        NSWindow *window = button.window;
+        NSRect screen = window.screen.frame;
+        NSRect anchor = [window convertRectToScreen:[button convertRect:button.bounds toView:nil]];
+        if (!IsMenuBarRect(anchor, screen, NSStatusBar.systemStatusBar.thickness)) {
+            return;
+        }
+        [host.feedbackTimer invalidate];
+        [host.feedback orderOut:nil];
+        NSPanel *panel = ShortcutFeedbackPanel([NSString stringWithUTF8String:message], anchor, screen);
+        host.feedback = panel;
+        BOOL fade = animate && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+        panel.alphaValue = fade ? 0 : 1;
+        [panel orderFrontRegardless];
+        if (fade) {
+            [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+                context.duration = .12;
+                panel.animator.alphaValue = 1;
+            } completionHandler:nil];
+        }
+        __weak AmphetamineStatusItem *owner = host;
+        host.feedbackTimer = [NSTimer scheduledTimerWithTimeInterval:1.6 repeats:NO block:^(__unused NSTimer *timer) {
+            [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+                context.duration = fade ? .16 : 0;
+                panel.animator.alphaValue = 0;
+            } completionHandler:^{
+                [panel orderOut:nil];
+                if (owner.feedback == panel) {
+                    owner.feedback = nil;
+                    owner.feedbackTimer = nil;
+                }
+            }];
+        }];
+    }
+}
+
 int32_t amphetamine_status_item_get_bounds(void *handle, int32_t *x, int32_t *y, int32_t *width, int32_t *height)
 {
     @autoreleasepool {
@@ -631,6 +725,8 @@ void amphetamine_status_item_destroy(void *handle)
 {
     @autoreleasepool {
         AmphetamineStatusItem *host = (__bridge_transfer AmphetamineStatusItem *)handle;
+        [host.feedbackTimer invalidate];
+        [host.feedback orderOut:nil];
         host.click = NULL;
         host.quickClick = NULL;
         host.hover = NULL;

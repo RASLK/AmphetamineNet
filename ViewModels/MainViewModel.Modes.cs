@@ -13,6 +13,7 @@ public sealed partial class MainViewModel
 
     internal Func<bool?> ReadPower { get; init; } = SessionSources.IsOnMains;
     internal bool IsPaused => _session.Paused;
+    internal bool IsDeadlineSession => _deadline.HasValue && HasSession;
     internal bool IsProcessSession => _process is not null && (IsSessionActive || IsPaused);
     internal bool HasSession => IsSessionActive || IsPaused;
     internal string? ProcessLabel => _process?.Name;
@@ -48,7 +49,8 @@ public sealed partial class MainViewModel
         }
     }
 
-    internal string TrayTimer => ShowTrayTimer && IsTimedSession ? RemainingText : "";
+    internal string TrayTimer => !ShowTrayTimer ? "" : HasAgentJobs ? SharedTrayTimer
+        : IsTimedSession ? RemainingText : "";
 
     internal void SaveProfiles(SessionProfile[] profiles)
     {

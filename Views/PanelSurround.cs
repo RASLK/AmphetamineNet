@@ -9,6 +9,11 @@ namespace AmphetamineNet.Views;
 /// bottom edge stay attached to the shell, behind all controls and focus indicators.</summary>
 internal sealed class PanelSurround : Control
 {
+    internal const double EdgeWidth = 13;
+    private const double BottomInset = 9;
+    private static readonly StreamGeometry SideInsets = StreamGeometry.Parse(
+        "M0 0 H13 V560 H0 Z M395 0 H408 V560 H395 Z");
+
     private sealed record Artwork(IBrush Paper, DrawingGroup Top, DrawingGroup Bottom, DrawingGroup Sides);
     private static readonly Dictionary<string, Artwork> Scenes = new();
     private Artwork? _art;
@@ -63,12 +68,15 @@ internal sealed class PanelSurround : Control
         }
         context.DrawRectangle(art.Paper, null, new Rect(Bounds.Size));
         using (context.PushTransform(Matrix.CreateScale(width, Bounds.Height / 560)))
+        using (context.PushGeometryClip(SideInsets))
         {
             art.Sides.Draw(context);
         }
-        // Leave the language picker and exit action clear, even at maximum snow depth.
-        // The gallery ends with a small hint instead of the taller language row.
-        var height = _gallery ? .34 : _winter ? .69 + .18 * _depth : .79;
+        // The footer sits above the shell's lower padding. Keep the trim shallow
+        // so its brighter details are confined to the edge of the panel.
+        var height = _gallery ? .30 : _winter ? .41 + .15 * _depth : .48;
+        using var trim = context.PushClip(new Rect(0, Math.Max(0, Bounds.Height - BottomInset),
+            Bounds.Width, Math.Min(Bounds.Height, BottomInset)));
         using var foot = context.PushTransform(Matrix.CreateScale(width, height) *
             Matrix.CreateTranslation(0, Bounds.Height - 64 * height));
         art.Bottom.Draw(context);
@@ -94,9 +102,9 @@ internal sealed class PanelSurround : Control
                 Fill(edge, 0xFFCBDFF8, "M0 27 Q20 42 39 47 T106 56 Q161 66 242 61 C306 50 326 62 370 44 Q391 39 408 24 V66 H0 Z");
                 Fill(edge, Wash(0xFFA1BDE2, 0xFF6789B8, 0xFF3D5A8D), "M0 30 Q31 52 88 56 Q154 69 238 63 C308 53 338 62 377 44 Q393 39 408 28 V66 H0 Z");
                 Fill(edge, 0xFFB8D1F2, "M0 44 Q34 60 81 59 L113 65 H0 Z M289 65 Q325 58 365 53 Q395 50 408 37 V65 Z");
-                Fill(side, 0x305277BA, "M0 144 C44 169 4 216 15 244 Q21 267 0 307 Z M408 125 Q375 219 408 286 Z M408 397 Q380 472 395 515 L408 538 Z");
-                Sprig(side, 0, 157, 1, true);
-                Sprig(side, 408, 214, -1, true);
+                Fill(side, 0x305277BA, "M0 144 C18 169 3 216 8 244 Q14 267 0 307 Z M408 125 Q386 219 408 286 Z M408 397 Q392 472 400 515 L408 538 Z");
+                Sprig(side, 0, 157, .68, true);
+                Sprig(side, 408, 214, -.68, true);
                 Sprig(edge, 408, 5, -1, true);
                 break;
             case "forest":
@@ -107,8 +115,8 @@ internal sealed class PanelSurround : Control
                 Fill(edge, 0xFF264D3A, "M0 25 Q36 55 130 63 Q355 66 408 33 V66 H0 Z");
                 for (var i = 0; i < 2; i++)
                 {
-                    Sprig(side, i * 408, 153 + 92 * i, 1 - i * 2, false);
-                    Sprig(side, i * 408, 337 + 52 * i, 1 - i * 2, false);
+                    Sprig(side, i * 408, 153 + 92 * i, .64 * (1 - i * 2), false);
+                    Sprig(side, i * 408, 355 + 52 * i, .64 * (1 - i * 2), false);
                     using var corner = edge.PushTransform(Matrix.CreateScale(1 - 2 * i, 1) * Matrix.CreateTranslation(i * 408, 64));
                     Fill(edge, 0xFF337051, "M0 0 V-49 Q13 -32 9 -14 Q14 -25 28 -31 Q28 -19 13 -9 Q37 -17 51 -13 Q41 -4 23 0 Z");
                     Fill(edge, 0xFF639F68, "M0 0 Q12 -19 23 -19 Q21 -8 12 -5 Q26 -10 32 -7 Q26 0 17 0 Z M25 0 Q42 -11 60 -6 Q51 -1 39 1 Z");
@@ -116,20 +124,19 @@ internal sealed class PanelSurround : Control
                 }
                 break;
             case "glass":
-                paper = Wash(0xFFB1D7FF, 0xFFE9F2FF, 0xFFDCE7FC);
-                Fill(side, Wash(0x603DCBE2, 0x1087B5FD, 0x767599FB), "M408 35 C390 170 258 214 362 380 S377 516 274 560 H408 Z");
-                Fill(side, Wash(0x6373C8FB, 0x50F3F4FF, 0x4F94CCEA), "M0 143 C101 275 227 220 166 321 S19 474 117 560 H0 Z");
-                Line(side, 0xC6FFFFFF, 1.1, "M0 145 C101 275 227 220 166 321 S19 474 117 560 M408 35 C390 170 258 214 362 380 S377 516 274 560");
-                Fill(rim, Wash(0x1BFFFFFF, 0xADEAFAFF, 0xFFCADEFF), "M0 2 C116 28 310 33 408 0 V28 H0 Z");
-                Line(rim, 0xC9FFFFFF, 1.3, "M0 2 C116 28 310 33 408 0");
-                Fill(edge, Wash(0x73C3F7FF, 0x99FFFFFF, 0x7FA2C5F8), "M-2 17 C74 77 165 38 257 51 S378 32 411 5 V66 H-2 Z");
-                Line(edge, 0xD6FFFFFF, 1.5, "M-2 17 C74 77 165 38 257 51 S378 32 411 5");
+                paper = Wash(0xFFCEE4FB, 0xFFEAF2FE, 0xFFDCE9FC);
+                Fill(side, Wash(0x5D82BBF4, 0x227FC6ED, 0x4C8AB5F1), "M0 143 C14 195 12 249 5 294 S3 400 0 448 Z M408 218 C397 249 396 292 403 342 S405 414 408 444 Z");
+                Line(side, 0xA8FFFFFF, .85, "M0 143 C14 195 12 249 5 294 M408 218 C397 249 396 292 403 342 S405 414 408 444");
+                Fill(rim, Wash(0x1BFFFFFF, 0x9DEAF9FF, 0xFFCEE4FB), "M0 7 C116 29 310 33 408 0 V28 H0 Z");
+                Line(rim, 0x9EFFFFFF, 1.05, "M0 7 C116 29 310 33 408 0");
+                Fill(edge, Wash(0x72A7DDFC, 0x93FFFFFF, 0x80A9C9F5), "M-2 43 C78 67 149 58 248 61 S385 47 410 35 V66 H-2 Z");
+                Line(edge, 0xA6FFFFFF, 1, "M-2 43 C78 67 149 58 248 61 S385 47 410 35");
                 break;
             case "sunset":
                 paper = Wash(0xFFF9DCCC, 0xFFFFF6EF, 0xFFFFEDE1);
                 Fill(rim, 0x698E4A5B, "M0 10 Q74 23 207 18 T408 7 V27 H0 Z");
                 Fill(rim, 0xFFF9E3D5, "M0 20 Q64 24 87 23 T204 21 Q343 25 408 16 V27 H0 Z");
-                Fill(side, 0x13DE6459, "M0 244 Q65 313 0 405 Z M408 300 Q357 441 408 510 Z");
+                Fill(side, 0x13DE6459, "M0 244 Q23 313 0 405 Z M408 300 Q386 441 408 510 Z");
                 Fill(edge, 0x65F9AF80, "M0 33 Q37 55 126 47 T283 53 Q371 56 408 29 V65 H0 Z");
                 Fill(edge, 0x60DE797B, "M0 40 Q81 66 181 54 T337 58 Q388 58 408 39 V65 H0 Z");
                 Line(edge, 0xB9FFFFFF, 1.4, "M9 49 H56 M66 52 H148 M255 56 H301 M327 53 H364 M378 43 H396");
@@ -138,7 +145,7 @@ internal sealed class PanelSurround : Control
                 paper = Wash(0xFF282942, 0xFF1A1B2C, 0xFF19182A);
                 Fill(rim, 0xB41A2041, "M0 3 L33 14 L76 10 L139 23 L340 22 L408 6 V27 H0 Z");
                 Fill(rim, 0xFF242540, "M0 13 Q60 22 135 23 T408 15 V27 H0 Z");
-                Fill(side, 0x254E429C, "M0 144 Q56 248 0 386 Z M408 340 Q364 432 408 532 Z");
+                Fill(side, 0x254E429C, "M0 144 Q23 248 0 386 Z M408 340 Q388 432 408 532 Z");
                 Fill(edge, 0xFF3C376A, "M0 17 L24 36 L41 33 L65 48 L109 56 L150 62 L280 59 L329 50 L362 45 L393 22 L408 31 V65 H0 Z");
                 Fill(edge, 0xFF28284D, "M0 32 L34 48 L52 46 L102 55 L189 63 L315 54 L377 44 L408 31 V65 H0 Z");
                 Line(edge, 0x766A61AD, 1, "M0 32 L34 48 L52 46 L102 55 M315 54 L377 44 L408 31");
@@ -147,7 +154,7 @@ internal sealed class PanelSurround : Control
                 paper = Wash(0xFF263B52, 0xFF151E32, 0xFF11182B);
                 Fill(rim, 0xA7458690, "M0 5 L26 13 L45 9 L86 19 L117 15 L177 24 L257 20 L306 24 L371 10 L391 14 L408 5 V27 H0 Z");
                 Fill(rim, 0xFF263B52, "M0 12 L33 19 L59 16 L101 23 L153 21 L213 26 L307 25 L355 19 L385 20 L408 12 V27 H0 Z");
-                Fill(side, 0x2151D6A9, "M0 146 Q24 197 8 241 Q-5 274 0 302 V231 Q15 194 0 174 Z M408 201 Q382 268 398 319 Q407 354 407 388 L415 381 Q413 339 406 319 Q393 259 411 221 Z");
+                Fill(side, 0x2151D6A9, "M0 146 Q18 197 6 241 Q-5 274 0 302 V231 Q11 194 0 174 Z M408 201 Q389 268 401 319 Q407 354 407 388 L415 381 Q413 339 406 319 Q396 259 411 221 Z");
                 Fill(edge, 0xFF22344D, "M0 22 L24 36 L39 29 L65 43 L119 51 L147 62 H262 L306 53 L344 46 L373 29 L389 32 L408 17 V65 H0 Z");
                 Fill(edge, 0xFF314D60, "M0 22 L24 36 L39 29 L65 43 L83 46 L56 42 L36 35 L27 40 L0 30 Z M331 50 L373 29 L389 32 L408 17 V24 L390 37 L376 35 Z");
                 Line(edge, 0xAB6CC4B0, .9, "M0 22 L24 36 L39 29 L65 43 M346 45 L373 29 L389 32 L408 17");
@@ -157,7 +164,7 @@ internal sealed class PanelSurround : Control
                 Fill(rim, 0xA3B5ECE6, "M0 5 C56 1 98 23 165 17 S239 22 282 18 S357 9 408 3 V27 H0 Z");
                 Fill(rim, 0xFFD2EDEB, "M0 18 C52 12 105 27 173 24 S245 28 287 24 S370 18 408 12 V27 H0 Z");
                 Line(rim, 0xD5E4FAF1, 1, "M0 18 C52 12 105 27 173 24 S245 28 287 24 S370 18 408 12");
-                Fill(side, 0x404AAEBB, "M0 173 C39 202 9 217 11 267 Q20 303 0 322 Z M408 282 Q381 313 394 363 Q404 406 408 414 Z");
+                Fill(side, 0x404AAEBB, "M0 173 C19 202 5 217 7 267 Q13 303 0 322 Z M408 282 Q389 313 398 363 Q404 406 408 414 Z");
                 Fill(edge, 0x8597D7D6, "M0 24 C50 43 83 48 124 48 Q179 52 208 64 Q241 58 279 51 Q346 43 408 21 V65 H0 Z");
                 Fill(edge, 0xC0C9EBE8, "M0 40 C50 62 102 53 146 61 Q248 65 298 55 Q363 56 408 39 V65 H0 Z");
                 Line(edge, 0xF5F6FDF8, 1.65, "M0 40 C50 62 102 53 146 61 M282 57 Q363 56 408 39 M11 31 Q42 41 56 42 M367 34 L392 27");
@@ -166,8 +173,8 @@ internal sealed class PanelSurround : Control
                 paper = Wash(0xFFF7DCE4, 0xFFFFF6F6, 0xFFFBE5EB);
                 Fill(rim, 0xA7F3BCCD, "M0 5 Q42 7 72 17 Q118 22 180 19 Q270 30 328 13 L408 5 V27 H0 Z");
                 Fill(rim, 0xFFF7DCE4, "M0 18 Q59 16 93 23 Q187 23 237 26 Q338 25 408 15 V27 H0 Z");
-                BlossomBranch(side, 0, 164, 1, .41);
-                BlossomBranch(side, 408, 297, -1, .41);
+                BlossomBranch(side, 0, 164, 1, .28);
+                BlossomBranch(side, 408, 297, -1, .28);
                 Fill(edge, 0x55E9A5BA, "M0 21 Q48 41 100 44 T158 61 Q225 67 276 47 Q352 46 408 28 V65 H0 Z");
                 Fill(edge, 0x80F2C2D0, "M0 37 Q63 54 106 54 Q165 53 203 64 Q259 63 307 57 Q358 50 408 41 V65 H0 Z");
                 BlossomBranch(edge, 0, 5, 1);
@@ -177,7 +184,7 @@ internal sealed class PanelSurround : Control
                 paper = Wash(0xFFF5DCBF, 0xFFFFF5E6, 0xFFF8E3CA);
                 Fill(rim, 0xC7EAB17D, "M0 4 Q51 22 127 17 Q217 25 287 10 Q337 6 408 3 V27 H0 Z");
                 Fill(rim, 0xFFF5DCBF, "M0 13 Q40 19 75 22 Q182 22 235 25 Q335 12 408 12 V27 H0 Z");
-                Fill(side, 0x2BBF7546, "M0 230 Q27 265 13 329 Q9 370 0 392 Z M408 206 Q378 253 396 294 Q406 320 408 344 Z");
+                Fill(side, 0x2BBF7546, "M0 230 Q14 265 9 329 Q6 370 0 392 Z M408 206 Q390 253 399 294 Q406 320 408 344 Z");
                 Fill(edge, 0x83E6A676, "M0 17 Q54 55 130 47 Q172 45 212 63 Q276 48 322 49 Q372 49 408 28 V65 H0 Z");
                 Fill(edge, 0x8FEFBE91, "M0 27 Q40 46 123 61 Q146 65 255 62 Q319 53 348 57 Q367 56 408 42 V65 H0 Z");
                 Line(edge, 0xB1FFFFEB, 1.2, "M0 27 Q40 46 123 61 M256 62 Q319 53 348 57 Q367 56 408 42 M13 39 Q44 52 81 56 M351 61 Q377 57 396 49");
@@ -186,8 +193,8 @@ internal sealed class PanelSurround : Control
                 paper = Wash(0xFF32214E, 0xFF201731, 0xFF1B142D);
                 Fill(rim, 0xAA8C65BD, "M0 9 C53 6 129 27 194 19 Q259 20 304 11 Q368 11 408 2 V27 H0 Z");
                 Fill(rim, 0xFF32214E, "M0 16 Q54 15 100 21 Q204 32 287 23 Q372 16 408 11 V27 H0 Z");
-                Fill(side, 0x253672DD, "M0 150 Q31 208 14 264 Q7 279 0 329 V278 Q13 238 8 218 Q5 199 0 196 Z M408 274 Q380 329 405 414 Q415 447 408 479 Z");
-                Line(side, 0x7EA580DC, .8, "M19 157 L5 200 L10 242 L3 262 M401 316 L397 339 L404 373 L396 396");
+                Fill(side, 0x253672DD, "M0 150 Q15 208 8 264 Q5 279 0 329 V278 Q8 238 4 218 Q2 199 0 196 Z M408 274 Q386 329 405 414 Q413 447 408 479 Z");
+                Line(side, 0x7EA580DC, .8, "M11 157 L4 200 L8 242 L3 262 M401 316 L398 339 L404 373 L397 396");
                 Fill(edge, 0x77673D9D, "M0 22 Q41 24 83 49 Q140 71 197 62 Q262 69 307 49 Q374 42 408 15 V65 H0 Z");
                 Line(edge, 0xA7C78FF0, .95, "M0 17 Q54 28 86 47 Q109 54 134 55 M283 55 Q373 42 408 15 M17 33 l22 9 M368 44 l23 -12 M9 49 h.2 M52 54 h.2 M348 55 h.2 M379 50 h.2");
                 break;
@@ -195,7 +202,7 @@ internal sealed class PanelSurround : Control
                 paper = Wash(0xFF2F3D51, 0xFF1C2532, 0xFF17202B);
                 Fill(rim, 0xAD5B7086, "M0 13 V7 H25 V16 H44 V11 H57 V20 H116 V18 H133 V22 H277 V18 H306 V20 H338 V12 H362 V16 H384 V9 H408 V27 H0 Z");
                 Fill(rim, 0xFF2F3D51, "M0 15 V12 H18 V21 H66 V19 H87 V25 H312 V19 H359 V22 H391 V15 H408 V27 H0 Z");
-                Fill(side, 0x335C7893, "M0 148 H7 V213 H12 V249 H0 Z M0 363 H13 V447 H7 V496 H0 Z M408 260 H401 V303 H397 V332 H408 Z M408 392 H398 V439 H391 V498 H408 Z");
+                Fill(side, 0x335C7893, "M0 148 H7 V213 H11 V249 H0 Z M0 363 H11 V447 H7 V496 H0 Z M408 260 H401 V303 H397 V332 H408 Z M408 392 H401 V439 H397 V498 H408 Z");
                 Fill(edge, 0xFF29394C, "M0 19 H16 V34 H32 V28 H47 V43 H73 V50 H97 V61 H280 V55 H303 V49 H331 V40 H352 V35 H369 V42 H391 V25 H407 V18 H408 V66 H0 Z");
                 Line(edge, 0xBDFFC47B, 1.1, "M5 38 h3 M5 43 h3 M19 45 h3 M34 37 h2 M41 37 h2 M41 43 h2 M52 48 h4 M361 47 h4 M376 48 h4 M397 31 h3 M397 37 h3 M397 42 h3");
                 Line(edge, 0x6B849DB2, 1, "M1 53 H61 M33 58 H85 M335 58 H399 M366 54 H408");
@@ -205,7 +212,7 @@ internal sealed class PanelSurround : Control
                 Fill(rim, 0x6D8BB5CC, "M0 10 Q37 18 105 16 T236 19 L408 8 V27 H0 Z");
                 Fill(rim, 0xFF1E354B, "M0 13 Q40 23 122 22 T266 21 L408 15 V27 H0 Z");
                 Line(rim, 0x91ACDCFA, .8, "M8 16 h20 M41 21 h32 M286 22 h37 M331 19 h45 M384 16 h14");
-                Fill(side, 0x284588A9, "M0 119 H13 L5 245 V352 H0 Z M408 140 V470 H394 L400 380 V290 Z");
+                Fill(side, 0x284588A9, "M0 119 H11 L5 245 V352 H0 Z M408 140 V470 H397 L401 380 V290 Z");
                 Line(side, 0x4278ABCA, 1, "M12 169 v60 M7 234 v116 M400 230 v94 M397 375 v51");
                 Fill(edge, 0x78405F77, "M0 33 Q36 52 118 55 L236 59 Q375 52 408 28 V68 H0 Z");
                 Line(edge, 0xA88BC9E7, 1, "M-14 40 q22 -6 44 0 q-22 6 -44 0 M22 55 q31 -6 65 0 q-34 6 -65 0 M321 53 q37 -6 59 0 q-22 5 -59 0 M371 40 q27 -7 49 0 q-22 7 -49 0");
@@ -216,7 +223,7 @@ internal sealed class PanelSurround : Control
                 Fill(rim, 0x7F9CCDBD, "M0 4 Q61 19 125 15 T258 18 Q365 13 408 1 V27 H0 Z");
                 Fill(rim, 0xFFD8EEE4, "M0 17 Q58 23 142 21 T299 22 Q371 20 408 9 V27 H0 Z");
                 Line(rim, 0xC6F1FFF4, 1.1, "M15 15 Q42 12 78 19 M313 18 Q362 16 386 10");
-                Fill(side, 0x5069B39E, "M0 183 C29 192 14 216 0 257 Z M408 322 Q383 354 408 419 Z");
+                Fill(side, 0x5069B39E, "M0 183 C19 192 8 216 0 257 Z M408 322 Q386 354 408 419 Z");
                 Line(side, 0x8097D7CA, 1.2, "M1 236 Q12 242 3 322 M402 377 Q395 420 410 433");
                 Fill(edge, 0x7787C6B3, "M0 21 Q87 78 210 60 Q328 65 408 28 V68 H0 Z");
                 for (var i = 0; i < 2; i++)
@@ -245,7 +252,7 @@ internal sealed class PanelSurround : Control
                 Fill(rim, 0xC1345965, "M0 12 L31 8 L59 18 L155 22 L220 23 L326 16 L375 18 L408 4 V27 H0 Z");
                 Fill(rim, 0xFF1D3842, "M0 11 L68 21 L165 25 L332 19 L408 13 V27 H0 Z");
                 Line(rim, 0x7DE8A869, 1, "M0 14 L68 24 L165 27 L332 22 L408 16");
-                Line(side, 0x535A837F, .9, "M3 158 V406 M12 158 V406 M395 198 V513 M404 198 V513");
+                Line(side, 0x535A837F, .9, "M3 158 V406 M11 158 V406 M397 198 V513 M405 198 V513");
                 Fill(edge, 0xB53F656B, "M0 35 L61 49 L124 56 L311 56 L369 45 L408 29 V66 H0 Z");
                 Fill(edge, 0xF317393D, "M0 46 L79 60 L320 59 L408 42 V66 H0 Z");
                 Line(edge, 0xBED69863, .95, "M0 35 L61 49 L124 56 M302 57 L369 45 L408 29 M0 40 L61 53 L110 58 M332 55 L369 49 L408 34");
@@ -254,7 +261,7 @@ internal sealed class PanelSurround : Control
                 paper = Wash(0xFFD3E8FA, 0xFFFAFCFF, 0xFFE7F2FE);
                 Fill(rim, 0xA5FFFFFF, "M0 12 Q18 2 38 12 T112 19 Q149 24 179 20 T242 22 Q287 11 316 19 Q366 18 390 4 L408 0 V27 H0 Z");
                 Fill(rim, 0xFFD3E8FA, "M0 18 Q50 28 130 23 T291 24 Q323 17 361 20 L408 11 V27 H0 Z");
-                Fill(side, 0x507FB4E3, "M0 147 C28 240 -4 283 0 325 Z M408 303 Q381 401 408 510 Z");
+                Fill(side, 0x507FB4E3, "M0 147 C17 240 -4 283 0 325 Z M408 303 Q386 401 408 510 Z");
                 Fill(edge, 0xCEBFDFF8, "M0 24 Q16 21 21 38 Q44 26 55 48 Q74 41 92 56 L285 65 Q305 42 341 49 Q355 22 377 37 Q389 8 408 19 V68 H0 Z");
                 Fill(edge, 0xF7FFFFFF, "M0 38 Q13 32 21 46 Q40 39 48 53 Q81 49 109 64 H295 Q310 53 342 55 Q371 40 389 46 Q399 32 408 34 V68 H0 Z");
                 break;
@@ -262,8 +269,8 @@ internal sealed class PanelSurround : Control
                 paper = Wash(0xFFEBE7D9, 0xFFFBF9F1, 0xFFF3F0E6);
                 Fill(rim, 0xAEACAAA3, "M0 10 L35 17 L104 21 L190 19 L245 22 L305 18 L354 21 L408 10 V27 H0 Z");
                 Fill(rim, 0xFFEBE7D9, "M0 14 L51 21 L160 25 L313 23 L374 20 L408 13 V27 H0 Z");
-                Line(side, 0x855A6459, 1.4, "M-4 288 L7 235 L12 199 L17 152 M410 418 L399 353 L395 317");
-                Fill(side, 0x9846514A, "M7 220 Q21 206 15 190 Z M10 203 Q-1 187 4 174 Z M5 249 Q15 242 17 224 Z M401 363 Q389 343 393 329 Z M400 358 Q411 339 406 331 Z");
+                Line(side, 0x855A6459, 1.4, "M-3 288 L4 235 L7 199 L10 152 M410 418 L402 353 L397 317");
+                Fill(side, 0x9846514A, "M6 220 Q13 206 10 190 Z M7 203 Q-1 187 4 174 Z M3 249 Q10 242 11 224 Z M403 363 Q394 343 397 329 Z M401 358 Q411 339 406 331 Z");
                 Fill(edge, 0x7C848487, "M0 24 L12 31 L29 46 L36 40 L51 47 L57 46 L79 54 L134 60 L307 61 L357 48 L368 40 L376 44 L408 16 V66 H0 Z");
                 Fill(edge, 0xC2495053, "M0 38 L14 44 L17 49 L39 52 L66 60 L135 66 H294 L351 58 L379 47 L385 48 L408 29 V66 H0 Z");
                 Line(edge, 0xACF1EEE0, .85, "M0 55 L30 57 L55 62 M367 59 L395 48 L408 35");

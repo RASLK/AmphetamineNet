@@ -6,62 +6,109 @@ using Avalonia.Rendering.SceneGraph;
 
 namespace AmphetamineNet.Views;
 
-/// <summary>Small ambient details in the margins. The session panel owns the only clock.</summary>
-internal sealed class PanelAir : Control
+/// <summary>Ambient accents occupy two small strips beside the controls. The session panel owns the clock.</summary>
+internal sealed class PanelAir : Panel
 {
-    private static readonly IImmutableBrush Snow = new ImmutableSolidColorBrush(0xB5E1EEFF);
-    private static readonly IImmutableBrush Star = new ImmutableSolidColorBrush(0xBDCDC6FF);
-    private static readonly IImmutableBrush Firefly = new ImmutableSolidColorBrush(0xC0E5F5A5);
-    private static readonly IImmutableBrush Glow = new ImmutableSolidColorBrush(0x2CCEFA99);
-    private static readonly IImmutableBrush Petal = new ImmutableSolidColorBrush(0x85D36A73);
-    private static readonly IImmutableBrush Daylight = new ImmutableSolidColorBrush(0x836E78BA);
-    private static readonly ImmutablePen Bubble = new ImmutablePen(0xD6FFFFFF, 1.15);
-    private static readonly IImmutableBrush AuroraGlow = new ImmutableSolidColorBrush(0x2989DDCA);
-    private static readonly IImmutableBrush AuroraStar = new ImmutableSolidColorBrush(0xAF99EFD8);
-    private static readonly ImmutablePen OceanRipples = new ImmutablePen(0x9186CFCE, .85, lineCap: PenLineCap.Round);
-    private static readonly IImmutableBrush OceanFoam = new ImmutableSolidColorBrush(0xCFF1FFF9);
-    private static readonly IImmutableBrush SakuraPetal = new ImmutableSolidColorBrush(0x9DE393AA);
-    private static readonly IImmutableBrush Sand = new ImmutableSolidColorBrush(0x97C88858);
-    private static readonly IImmutableBrush CosmosStar = new ImmutableSolidColorBrush(0xBEE4B5FF);
-    private static readonly IImmutableBrush WindowGlow = new ImmutableSolidColorBrush(0xADF0B775);
-    private static readonly IImmutableBrush WindowDim = new ImmutableSolidColorBrush(0x8E6B849C);
-    private static readonly ImmutablePen Rain = new(0x9E9CCFED, 1.1, lineCap: PenLineCap.Round);
-    private static readonly ImmutablePen Pond = new(0x7854A598, .85);
-    private static readonly IImmutableBrush Koi = new ImmutableSolidColorBrush(0xA8CF6B54);
-    private static readonly IImmutableBrush Beat = new ImmutableSolidColorBrush(0xBFFF9991);
-    private static readonly ImmutablePen Sleeper = new(0x789F9579, 1.25);
-    private static readonly IImmutableBrush Cloud = new ImmutableSolidColorBrush(0x9BA4CBF3);
-    private static readonly ImmutablePen Leaf = new(0x87656857, 1.2, lineCap: PenLineCap.Round);
-    private static readonly IImmutableBrush Ink = new ImmutableSolidColorBrush(0x94565F54);
+    private const double SampleInterval = .075;
+    private readonly MarginAccent _left = new(false);
+    private readonly MarginAccent _right = new(true);
     private string? _theme;
     private double _seconds;
+
+    public PanelAir()
+    {
+        Children.Add(_left);
+        Children.Add(_right);
+    }
 
     internal void SetTheme(string theme)
     {
         if (_theme != theme)
         {
             _theme = theme;
-            InvalidateVisual();
+            UpdateAccents();
         }
     }
 
     internal void Animate(double seconds)
     {
-        // Keep rain and falling petals continuous. More slowly changing accents can skip a sky frame.
-        var interval = _theme is "rain" or "sakura" or "newyear" ? .032 : .075;
-        if (seconds == _seconds || seconds > 0 && seconds - _seconds < interval)
+        // Sample only the small accents during a faster header or hover transition.
+        if (seconds == _seconds || seconds > _seconds && seconds - _seconds < SampleInterval)
         {
             return;
         }
         _seconds = seconds;
-        InvalidateVisual();
+        UpdateAccents();
     }
 
-    public override void Render(DrawingContext context) => context.Custom(new Particles(_theme, _seconds, Bounds.Size));
-
-    // The compositor receives a single immutable snapshot instead of a drawing command per particle.
-    private sealed class Particles(string? theme, double time, Size size) : ICustomDrawOperation
+    protected override Size ArrangeOverride(Size finalSize)
     {
+        // Keep the decorative movement between the full-size illustration and footer.
+        const double header = 152;
+        const double footer = 45;
+        var width = Math.Min(PanelSurround.EdgeWidth, finalSize.Width / 2);
+        var available = Math.Max(0, finalSize.Height - header - footer);
+        var band = Math.Min(136, available * .56);
+        _left.Arrange(new Rect(0, header + .14 * (available - band), width, band));
+        _right.Arrange(new Rect(finalSize.Width - width, header + .76 * (available - band), width, band));
+        return finalSize;
+    }
+
+    private void UpdateAccents()
+    {
+        var phase = _seconds % Landscape.AmbientPeriod / Landscape.AmbientPeriod;
+        _left.SetFrame(_theme, phase);
+        _right.SetFrame(_theme, phase);
+    }
+
+    private sealed class MarginAccent(bool right) : Control
+    {
+        private string? _theme;
+        private double _phase;
+
+        internal void SetFrame(string? theme, double phase)
+        {
+            if (_theme == theme && _phase == phase)
+            {
+                return;
+            }
+            _theme = theme;
+            _phase = phase;
+            InvalidateVisual();
+        }
+
+        public override void Render(DrawingContext context)
+        {
+            if (_theme is { } theme && Bounds.Width > 0 && Bounds.Height > 0)
+            {
+                context.Custom(new AccentFrame(theme, _phase, Bounds.Size, right));
+            }
+        }
+    }
+
+    // Each compositor operation is confined to its strip. Static paper and trim are separate visuals.
+    private sealed class AccentFrame(string theme, double cycle, Size size, bool right) : ICustomDrawOperation
+    {
+        private static readonly ImmutablePen Cloud = Stroke(0x779B9DDA);
+        private static readonly ImmutablePen Star = Stroke(0xA8CFCAFF);
+        private static readonly ImmutablePen Glass = Stroke(0xBAFFFFFF);
+        private static readonly ImmutablePen Heat = Stroke(0x8ABF7465);
+        private static readonly ImmutablePen Water = Stroke(0x929BDFDF);
+        private static readonly ImmutablePen Sand = Stroke(0x82B98562);
+        private static readonly ImmutablePen Constellation = Stroke(0xA9E9B5FF);
+        private static readonly ImmutablePen Rain = Stroke(0x8798C4E4);
+        private static readonly ImmutablePen Koi = Stroke(0x885B9E91);
+        private static readonly ImmutablePen Groove = Stroke(0xA5F69F9B);
+        private static readonly ImmutablePen Rail = Stroke(0xA2E3A46F);
+        private static readonly ImmutablePen Mist = Stroke(0x7991B6DC);
+        private static readonly ImmutablePen Ink = Stroke(0x81565F54);
+        private static readonly ImmutableSolidColorBrush Flake = new(0xA9DCEAFE);
+        private static readonly ImmutableSolidColorBrush Firefly = new(0xB8D7E892);
+        private static readonly ImmutableSolidColorBrush Halo = new(0x23BCD688);
+        private static readonly ImmutableSolidColorBrush Aurora = new(0x826DDFB9);
+        private static readonly ImmutableSolidColorBrush Petal = new(0x9CCB708F);
+        private static readonly ImmutableSolidColorBrush Window = new(0xABCFA479);
+
         public Rect Bounds => new(size);
         public bool HitTest(Point point) => false;
         public bool Equals(ICustomDrawOperation? other) => ReferenceEquals(this, other);
@@ -69,123 +116,109 @@ internal sealed class PanelAir : Control
 
         public void Render(ImmediateDrawingContext c)
         {
-            var count = theme == "newyear" ? 36 : 14;
+            using var clip = c.PushClip(Bounds);
+            var count = theme is "newyear" or "rain" or "sakura" ? 5 : 3;
             for (var i = 0; i < count; i++)
             {
-                var phase = i * 7.57 + time * (.75 + i % 4 * .14);
+                var phase = Math.Tau * cycle * (i % 3 + 2) + i * 2.4 + (right ? .8 : 0);
                 var light = .5 + .5 * Math.Sin(phase);
-                var x = 4 + i * 17 % 10 + Math.Sin(phase) * 2.6;
-                if (i % 2 != 0)
-                {
-                    x = size.Width - x;
-                }
-                var fraction = (i * .618 + time * (.033 + i % 4 * .01)) % 1;
-                var y = fraction * (size.Height + 20) - 10;
-                var point = new Point(x, size.Height * ((i * .618) % 1) + Math.Cos(phase) * 6);
+                var x = size.Width * .49 + Math.Cos(phase) * 1.65;
+                var y = size.Height * (.19 + i * (.62 / (count - 1))) + Math.Sin(phase) * 4;
+                var direction = right ? -1 : 1;
                 switch (theme)
                 {
                     case "newyear":
-                        var r = .69 + .26 * (i % 4);
-                        c.DrawEllipse(Snow, null, new Point(x, y), r, r);
+                        var (snowY, snowSize) = Drift(i, 2 + i % 2, right ? .11 : 0);
+                        var snowRadius = snowSize * (.64 + i % 3 * .28);
+                        c.DrawEllipse(Flake, null, new Point(x, snowY), snowRadius, snowRadius);
                         break;
                     case "forest":
-                        c.DrawEllipse(Glow, null, point, 2 + light * 3, 2 + light * 3);
-                        c.DrawEllipse(Firefly, null, point, .6 + light, .6 + light);
+                        c.DrawEllipse(Halo, null, new Point(x, y), 1.2 + 2.3 * light, 1.2 + 2.3 * light);
+                        c.DrawEllipse(Firefly, null, new Point(x, y), .55 + .64 * light, .55 + .64 * light);
                         break;
                     case "dark":
-                        var d = .55 + light;
-                        c.DrawEllipse(Star, null, point, d, d);
-                        if (i % 3 == 0)
-                        {
-                            c.DrawEllipse(Star, null, point, .5, d * 2.8);
-                            c.DrawEllipse(Star, null, point, d * 2, .5);
-                        }
+                        Line(c, Star, x, y, .5 + 2.1 * light, 0);
+                        Line(c, Star, x, y, 0, .6 + 2.9 * light);
                         break;
                     case "glass":
-                        var radius = 1.4 + (i % 3) * 2.7;
-                        var cy = size.Height - y;
-                        c.DrawEllipse(null, Bubble, new Point(x, cy), radius, radius);
-                        c.DrawEllipse(Brushes.White, null, new Point(x - radius * .39, cy - radius * .48), .8, .8);
+                        c.DrawEllipse(null, Glass, new Point(x, y), 1.5 + .72 * light, 2.25 + .8 * light);
+                        Line(c, Glass, x - direction * .65, y - 1, .52, .48);
                         break;
                     case "sunset":
-                        c.DrawEllipse(Petal, null, new Point(x, y), 1.7 + light, .65 + light * .5);
+                        Line(c, Heat, x, y, 2.9 + 1.3 * light, 0);
+                        Line(c, Heat, x - direction, y + 2.4, 1.1 + .85 * light, 0);
                         break;
                     case "aurora":
-                        c.DrawEllipse(AuroraGlow, null, point, 2.3 + light * 2.3, .9 + light);
-                        c.DrawEllipse(AuroraStar, null, point, .7 + light, .5 + light * .38);
+                        c.DrawEllipse(Aurora, null, new Point(x, y), .6 + .23 * light, 3.4 + 2.7 * light);
                         break;
                     case "ocean":
-                        var lower = size.Height - y;
-                        c.DrawEllipse(null, OceanRipples, new Point(x, lower), 1.6 + 1.9 * light, .6 + .5 * light);
-                        c.DrawEllipse(OceanFoam, null, new Point(x - .5, lower - 1), .78, .68);
+                        c.DrawEllipse(null, Water, new Point(x, y), 1.5 + 2.2 * light, .6 + .54 * light);
                         break;
                     case "sakura":
-                        var inclination = i * 2.39 + time * .6;
-                        using (c.PushPreTransform(Matrix.CreateRotation(inclination) * Matrix.CreateTranslation(x, y)))
+                        var (petalY, petalSize) = Drift(i, 1 + i % 2, right ? .18 : 0);
+                        using (c.PushPreTransform(Matrix.CreateRotation(phase) * Matrix.CreateTranslation(x, petalY)))
                         {
-                            c.DrawEllipse(SakuraPetal, null, default, 2.1 + .6 * light, 1 + .4 * light);
+                            c.DrawEllipse(Petal, null, default, petalSize * 2.25, petalSize * 1.0);
                         }
                         break;
                     case "dunes":
-                        c.DrawEllipse(Sand, null, point, 1.1 + 2.1 * light, .38 + .29 * light);
+                        Line(c, Sand, x, y, 1.1 + 2.8 * light, -.32 * direction);
+                        Line(c, Sand, x + direction * 2.5, y + 2, .4 + light, 0);
                         break;
                     case "cosmos":
-                        var sparkle = .5 + 1.25 * light;
-                        c.DrawEllipse(CosmosStar, null, point, sparkle, sparkle);
-                        if (i % 4 == 0)
-                        {
-                            c.DrawEllipse(CosmosStar, null, point, .42, sparkle * 2.4);
-                            c.DrawEllipse(CosmosStar, null, point, sparkle * 1.7, .42);
-                        }
+                        c.DrawEllipse(null, Constellation, new Point(x, y), 1.15 + .85 * light, 1.15 + .85 * light);
+                        Line(c, Constellation, x, y, 2.45 + .62 * light, -.85 * direction);
                         break;
                     case "city":
-                        var storey = Math.Round(size.Height * (i * .618 % 1) / 5) * 5;
-                        var column = i % 2 == 0 ? 5 + i % 3 * 3 : size.Width - 6 - i % 3 * 3;
-                        var lamp = light > .34 ? WindowGlow : WindowDim;
-                        c.FillRectangle(lamp, new Rect(column, storey, 2.2, .5 + light * 1.45));
+                        var level = Math.Round(size.Height * (.25 + i * .24) / 5) * 5;
+                        c.FillRectangle(Window, new Rect((i % 2 + 1) * size.Width / 3 - 1.2, level,
+                            2.3, .7 + 1.3 * light));
                         break;
                     case "rain":
-                        var drop = (i * .618 + time * (.21 + i % 5 * .023)) % 1;
-                        var edge = i % 2 == 0 ? 1 : -1;
-                        var spot = new Point(x, drop * (size.Height + 32) - 16);
-                        c.DrawLine(Rain, spot, new Point(x + edge * 1.1, spot.Y + 4 + light * 7));
-                        break;
-                    case "koi":
-                        var ripples = (time * .38 + i * .23) % 1;
-                        var swell = Math.Sin(ripples * Math.PI);
-                        if (swell > .05)
+                        var (rainY, rainSize) = Drift(i, 6 + i % 2, right ? .26 : 0);
+                        if (rainSize > .03)
                         {
-                            c.DrawEllipse(null, Pond, point, 4.2 * swell, 1.4 * swell);
-                            c.DrawEllipse(Koi, null, point, 1.65 * swell, .7 * swell);
+                            Line(c, Rain, x, rainY, rainSize * .55, rainSize * -3.1);
                         }
                         break;
+                    case "koi":
+                        c.DrawEllipse(null, Koi, new Point(x, y), 1.3 + 2.4 * light, .5 + 1.05 * light);
+                        c.DrawEllipse(null, Koi, new Point(x, y), .9 + .85 * light, .36 + .42 * light);
+                        break;
                     case "vinyl":
-                        var peak = .5 + .5 * Math.Sin(time * 4.6 + i * .9);
-                        var meter = 1.1 + (2 + 5.2 * light) * peak;
-                        var lane = i % 2 == 0 ? 5 : size.Width - 5 - meter;
-                        c.FillRectangle(Beat, new Rect(lane, size.Height * (.48 + i / 2 * .013), meter, 1.7), .85f);
+                        Line(c, Groove, x, y, 1.0 + 1.6 * light, direction * 1.9);
+                        Line(c, Groove, x + direction * 2.3, y - 1.2, 1.0 + 1.5 * light, direction * 1.9);
                         break;
                     case "rail":
-                        var azimuth = (i * .618 + time * .073) % 1;
-                        c.DrawLine(Sleeper, new Point(i % 2 == 0 ? 2 : size.Width - 13, azimuth * size.Height),
-                            new Point(i % 2 == 0 ? 13 : size.Width - 2, azimuth * size.Height));
+                        Line(c, Rail, size.Width * .5, y, 2.55 + .58 * light, 0);
                         break;
                     case "balloon":
-                        var height = size.Height - y;
-                        c.DrawEllipse(Cloud, null, new Point(x, height), 3.4, 1.15);
-                        c.DrawEllipse(Cloud, null, new Point(x + 1, height - 1), 1.85, 1.65);
+                        Line(c, Mist, x, y, 2.8 + .5 * light, 0);
+                        Line(c, Mist, x + direction * .5, y + 1.8, 1.7 + .7 * light, 0);
                         break;
                     case "ink":
-                        var breeze = Math.Sin(phase * 2);
-                        var quill = new Point(x, y);
-                        c.DrawLine(Leaf, quill, new Point(x + breeze * 4, y - 3.6));
-                        c.DrawEllipse(Ink, null, quill, .72 + .4 * light, 1.05);
+                        Line(c, Ink, x, y, direction * (1.3 + light), -2.2);
+                        Line(c, Ink, x - direction, y + 2.6, direction * (1 + light), -.9);
                         break;
                     default:
-                        c.DrawEllipse(Daylight, null, point, .65 + light, .65 + light);
+                        Line(c, Cloud, x, y, 2.4 + .95 * light, 0);
+                        Line(c, Cloud, x - direction * .8, y + 2, 1.15 + light, 0);
                         break;
                 }
             }
         }
+
+        private (double Y, double Size) Drift(int i, int passes, double offset)
+        {
+            var position = (i * .618 + cycle * passes + offset) % 1;
+            // Fade each edge of the travel before re-entry, so wrapping has no visible jump.
+            var fade = Math.Clamp(Math.Min(position, 1 - position) / .16, 0, 1);
+            return (size.Height * (.06 + .88 * position), fade * fade * (3 - 2 * fade));
+        }
+
+        private static ImmutablePen Stroke(uint color) => new(color, .86, lineCap: PenLineCap.Round);
+
+        private static void Line(ImmediateDrawingContext context, ImmutablePen pen, double x, double y, double dx, double dy) =>
+            context.DrawLine(pen, new Point(x - dx, y - dy), new Point(x + dx, y + dy));
     }
 }

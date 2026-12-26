@@ -4,6 +4,7 @@
     <Styles.Resources>
         <ResourceDictionary>
             <ResourceDictionary.ThemeDictionaries>
+                <!-- Fade the tint from zero opacity. Interpolating from Transparent also blends its white RGB. -->
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="PanelPaper">#FAFAFE</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelInk">#20213A</SolidColorBrush>
@@ -11,7 +12,9 @@
                     <SolidColorBrush x:Key="PanelLine">#DADCEA</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelAccent">#5345C6</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelOnAccent">#FFFFFF</SolidColorBrush>
-                    <SolidColorBrush x:Key="PanelTint">#DEDDFF</SolidColorBrush>
+                    <Color x:Key="PanelTintColor">#DEDDFF</Color>
+                    <SolidColorBrush x:Key="PanelTint" Color="{StaticResource PanelTintColor}" />
+                    <SolidColorBrush x:Key="PanelTintClear" Color="{StaticResource PanelTintColor}" Opacity="0" />
                     <SolidColorBrush x:Key="PanelSecondary">#EEEDFA</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelHover">#4436AA</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelWarning">#804100</SolidColorBrush>
@@ -35,7 +38,9 @@
                     <SolidColorBrush x:Key="PanelLine">#37384B</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelAccent">#BAB4FF</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelOnAccent">#1C1741</SolidColorBrush>
-                    <SolidColorBrush x:Key="PanelTint">#39365C</SolidColorBrush>
+                    <Color x:Key="PanelTintColor">#39365C</Color>
+                    <SolidColorBrush x:Key="PanelTint" Color="{StaticResource PanelTintColor}" />
+                    <SolidColorBrush x:Key="PanelTintClear" Color="{StaticResource PanelTintColor}" Opacity="0" />
                     <SolidColorBrush x:Key="PanelSecondary">#282A3F</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelHover">#D3CFFF</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelWarning">#FFD08A</SolidColorBrush>
@@ -59,7 +64,9 @@
                     <SolidColorBrush x:Key="PanelLine">#E8D3CB</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelAccent">#A93547</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelOnAccent">#FFFFFF</SolidColorBrush>
-                    <SolidColorBrush x:Key="PanelTint">#FAD8CD</SolidColorBrush>
+                    <Color x:Key="PanelTintColor">#FAD8CD</Color>
+                    <SolidColorBrush x:Key="PanelTint" Color="{StaticResource PanelTintColor}" />
+                    <SolidColorBrush x:Key="PanelTintClear" Color="{StaticResource PanelTintColor}" Opacity="0" />
                     <SolidColorBrush x:Key="PanelSecondary">#F7E7DF</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelHover">#8A2C40</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelWarning">#824100</SolidColorBrush>
@@ -83,7 +90,9 @@
                     <SolidColorBrush x:Key="PanelLine">#34534A</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelAccent">#9ADEAB</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelOnAccent">#103420</SolidColorBrush>
-                    <SolidColorBrush x:Key="PanelTint">#2F5343</SolidColorBrush>
+                    <Color x:Key="PanelTintColor">#2F5343</Color>
+                    <SolidColorBrush x:Key="PanelTint" Color="{StaticResource PanelTintColor}" />
+                    <SolidColorBrush x:Key="PanelTintClear" Color="{StaticResource PanelTintColor}" Opacity="0" />
                     <SolidColorBrush x:Key="PanelSecondary">#203932</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelHover">#BAF0C3</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelWarning">#FFD795</SolidColorBrush>
@@ -107,7 +116,9 @@
                     <SolidColorBrush x:Key="PanelLine">#3A517D</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelAccent">#A9D4FF</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelOnAccent">#14294F</SolidColorBrush>
-                    <SolidColorBrush x:Key="PanelTint">#304A7D</SolidColorBrush>
+                    <Color x:Key="PanelTintColor">#304A7D</Color>
+                    <SolidColorBrush x:Key="PanelTint" Color="{StaticResource PanelTintColor}" />
+                    <SolidColorBrush x:Key="PanelTintClear" Color="{StaticResource PanelTintColor}" Opacity="0" />
                     <SolidColorBrush x:Key="PanelSecondary">#22365F</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelHover">#C9E6FF</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelWarning">#FFD994</SolidColorBrush>
@@ -131,7 +142,9 @@
                     <SolidColorBrush x:Key="PanelLine">#42809BC0</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelAccent">#0759AD</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelOnAccent">#FFFFFF</SolidColorBrush>
-                    <SolidColorBrush x:Key="PanelTint">#F5F9FFFF</SolidColorBrush>
+                    <Color x:Key="PanelTintColor">#F5F9FFFF</Color>
+                    <SolidColorBrush x:Key="PanelTint" Color="{StaticResource PanelTintColor}" />
+                    <SolidColorBrush x:Key="PanelTintClear" Color="{StaticResource PanelTintColor}" Opacity="0" />
                     <SolidColorBrush x:Key="PanelSecondary">#A5FFFFFF</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelHover">#054B96</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelWarning">#7D4200</SolidColorBrush>
@@ -149,7 +162,9 @@
                     <SolidColorBrush x:Key="PanelLine">#364B61</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelAccent">#93E6CC</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelOnAccent">#112B29</SolidColorBrush>
-                    <SolidColorBrush x:Key="PanelTint">#263B50</SolidColorBrush>
+                    <Color x:Key="PanelTintColor">#263B50</Color>
+                    <SolidColorBrush x:Key="PanelTint" Color="{StaticResource PanelTintColor}" />
+                    <SolidColorBrush x:Key="PanelTintClear" Color="{StaticResource PanelTintColor}" Opacity="0" />
                     <SolidColorBrush x:Key="PanelSecondary">#1B2A40</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelHover">#B8F4DD</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelWarning">#FFD898</SolidColorBrush>
@@ -167,7 +182,9 @@
                     <SolidColorBrush x:Key="PanelLine">#B4D8D8</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelAccent">#006477</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelOnAccent">#FFFFFF</SolidColorBrush>
-                    <SolidColorBrush x:Key="PanelTint">#C7E8E8</SolidColorBrush>
+                    <Color x:Key="PanelTintColor">#C7E8E8</Color>
+                    <SolidColorBrush x:Key="PanelTint" Color="{StaticResource PanelTintColor}" />
+                    <SolidColorBrush x:Key="PanelTintClear" Color="{StaticResource PanelTintColor}" Opacity="0" />
                     <SolidColorBrush x:Key="PanelSecondary">#DFF3F1</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelHover">#004C64</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelWarning">#824000</SolidColorBrush>
@@ -185,7 +202,9 @@
                     <SolidColorBrush x:Key="PanelLine">#E9CDD7</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelAccent">#973653</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelOnAccent">#FFFFFF</SolidColorBrush>
-                    <SolidColorBrush x:Key="PanelTint">#F3D9E5</SolidColorBrush>
+                    <Color x:Key="PanelTintColor">#F3D9E5</Color>
+                    <SolidColorBrush x:Key="PanelTint" Color="{StaticResource PanelTintColor}" />
+                    <SolidColorBrush x:Key="PanelTintClear" Color="{StaticResource PanelTintColor}" Opacity="0" />
                     <SolidColorBrush x:Key="PanelSecondary">#FAE8EE</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelHover">#7D2945</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelWarning">#824100</SolidColorBrush>
@@ -203,7 +222,9 @@
                     <SolidColorBrush x:Key="PanelLine">#E6CBB3</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelAccent">#953C27</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelOnAccent">#FFFFFF</SolidColorBrush>
-                    <SolidColorBrush x:Key="PanelTint">#F4D8BB</SolidColorBrush>
+                    <Color x:Key="PanelTintColor">#F4D8BB</Color>
+                    <SolidColorBrush x:Key="PanelTint" Color="{StaticResource PanelTintColor}" />
+                    <SolidColorBrush x:Key="PanelTintClear" Color="{StaticResource PanelTintColor}" Opacity="0" />
                     <SolidColorBrush x:Key="PanelSecondary">#FBE9D3</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelHover">#7B2C1E</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelWarning">#753B00</SolidColorBrush>
@@ -221,7 +242,9 @@
                     <SolidColorBrush x:Key="PanelLine">#453556</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelAccent">#E6BAFF</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelOnAccent">#29163E</SolidColorBrush>
-                    <SolidColorBrush x:Key="PanelTint">#402D56</SolidColorBrush>
+                    <Color x:Key="PanelTintColor">#402D56</Color>
+                    <SolidColorBrush x:Key="PanelTint" Color="{StaticResource PanelTintColor}" />
+                    <SolidColorBrush x:Key="PanelTintClear" Color="{StaticResource PanelTintColor}" Opacity="0" />
                     <SolidColorBrush x:Key="PanelSecondary">#2C2042</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelHover">#F2D6FF</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelWarning">#FFDC9D</SolidColorBrush>
@@ -239,7 +262,9 @@
                     <SolidColorBrush x:Key="PanelLine">#3F495B</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelAccent">#FFCA83</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelOnAccent">#332211</SolidColorBrush>
-                    <SolidColorBrush x:Key="PanelTint">#384052</SolidColorBrush>
+                    <Color x:Key="PanelTintColor">#384052</Color>
+                    <SolidColorBrush x:Key="PanelTint" Color="{StaticResource PanelTintColor}" />
+                    <SolidColorBrush x:Key="PanelTintClear" Color="{StaticResource PanelTintColor}" Opacity="0" />
                     <SolidColorBrush x:Key="PanelSecondary">#252E3D</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelHover">#FFDBA6</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelWarning">#FFD28E</SolidColorBrush>
@@ -257,7 +282,9 @@
                     <SolidColorBrush x:Key="PanelLine">#405B75</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelAccent">#FFDA82</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelOnAccent">#2E250F</SolidColorBrush>
-                    <SolidColorBrush x:Key="PanelTint">#2D4861</SolidColorBrush>
+                    <Color x:Key="PanelTintColor">#2D4861</Color>
+                    <SolidColorBrush x:Key="PanelTint" Color="{StaticResource PanelTintColor}" />
+                    <SolidColorBrush x:Key="PanelTintClear" Color="{StaticResource PanelTintColor}" Opacity="0" />
                     <SolidColorBrush x:Key="PanelSecondary">#203449</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelHover">#FFE6AC</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelWarning">#FFD898</SolidColorBrush>
@@ -275,7 +302,9 @@
                     <SolidColorBrush x:Key="PanelLine">#AFCFC0</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelAccent">#9F3526</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelOnAccent">#FFFFFF</SolidColorBrush>
-                    <SolidColorBrush x:Key="PanelTint">#CDE9DA</SolidColorBrush>
+                    <Color x:Key="PanelTintColor">#CDE9DA</Color>
+                    <SolidColorBrush x:Key="PanelTint" Color="{StaticResource PanelTintColor}" />
+                    <SolidColorBrush x:Key="PanelTintClear" Color="{StaticResource PanelTintColor}" Opacity="0" />
                     <SolidColorBrush x:Key="PanelSecondary">#E1F3E9</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelHover">#822A1D</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelWarning">#754000</SolidColorBrush>
@@ -293,7 +322,9 @@
                     <SolidColorBrush x:Key="PanelLine">#65384B</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelAccent">#FF9D93</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelOnAccent">#391521</SolidColorBrush>
-                    <SolidColorBrush x:Key="PanelTint">#52273D</SolidColorBrush>
+                    <Color x:Key="PanelTintColor">#52273D</Color>
+                    <SolidColorBrush x:Key="PanelTint" Color="{StaticResource PanelTintColor}" />
+                    <SolidColorBrush x:Key="PanelTintClear" Color="{StaticResource PanelTintColor}" Opacity="0" />
                     <SolidColorBrush x:Key="PanelSecondary">#3C2031</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelHover">#FFB8AD</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelWarning">#FFD796</SolidColorBrush>
@@ -311,7 +342,9 @@
                     <SolidColorBrush x:Key="PanelLine">#45636B</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelAccent">#FFB57E</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelOnAccent">#371C0A</SolidColorBrush>
-                    <SolidColorBrush x:Key="PanelTint">#2F4952</SolidColorBrush>
+                    <Color x:Key="PanelTintColor">#2F4952</Color>
+                    <SolidColorBrush x:Key="PanelTint" Color="{StaticResource PanelTintColor}" />
+                    <SolidColorBrush x:Key="PanelTintClear" Color="{StaticResource PanelTintColor}" Opacity="0" />
                     <SolidColorBrush x:Key="PanelSecondary">#1E363F</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelHover">#FFD2A9</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelWarning">#FFD894</SolidColorBrush>
@@ -329,7 +362,9 @@
                     <SolidColorBrush x:Key="PanelLine">#ADC8E3</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelAccent">#154F98</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelOnAccent">#FFFFFF</SolidColorBrush>
-                    <SolidColorBrush x:Key="PanelTint">#CFE5FB</SolidColorBrush>
+                    <Color x:Key="PanelTintColor">#CFE5FB</Color>
+                    <SolidColorBrush x:Key="PanelTint" Color="{StaticResource PanelTintColor}" />
+                    <SolidColorBrush x:Key="PanelTintClear" Color="{StaticResource PanelTintColor}" Opacity="0" />
                     <SolidColorBrush x:Key="PanelSecondary">#E0EEFD</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelHover">#113E79</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelWarning">#793B06</SolidColorBrush>
@@ -347,7 +382,9 @@
                     <SolidColorBrush x:Key="PanelLine">#CECAB9</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelAccent">#8D2E2D</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelOnAccent">#FFFFFF</SolidColorBrush>
-                    <SolidColorBrush x:Key="PanelTint">#E3DECE</SolidColorBrush>
+                    <Color x:Key="PanelTintColor">#E3DECE</Color>
+                    <SolidColorBrush x:Key="PanelTint" Color="{StaticResource PanelTintColor}" />
+                    <SolidColorBrush x:Key="PanelTintClear" Color="{StaticResource PanelTintColor}" Opacity="0" />
                     <SolidColorBrush x:Key="PanelSecondary">#EFEADC</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelHover">#6C2525</SolidColorBrush>
                     <SolidColorBrush x:Key="PanelWarning">#6B380F</SolidColorBrush>
@@ -401,21 +438,23 @@
         <Setter Property="FontSize" Value="13" />
         <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
-    <Style Selector="Button.panel:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="Button.panel:pointerover:not(:disabled) /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource PanelTint}" />
         <Setter Property="Foreground" Value="{DynamicResource PanelInk}" />
+        <Setter Property="BorderBrush" Value="{Binding BorderBrush, RelativeSource={RelativeSource TemplatedParent}}" />
     </Style>
     <Style Selector="Button.panel:not(.quiet):not(.primary):not(.mode):not(.swatch):not(.profile-run)">
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Padding" Value="6,7" />
         <Setter Property="BorderBrush" Value="{DynamicResource PanelLine}" />
     </Style>
-    <Style Selector="Button.panel:not(.quiet):not(.primary):not(.mode):pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="Button.panel:not(.quiet):not(.primary):not(.mode):pointerover:not(:disabled) /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="BorderBrush" Value="{DynamicResource PanelMuted}" />
     </Style>
     <Style Selector="Button.panel:pressed /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource PanelTint}" />
         <Setter Property="Foreground" Value="{DynamicResource PanelAccent}" />
+        <Setter Property="BorderBrush" Value="{Binding BorderBrush, RelativeSource={RelativeSource TemplatedParent}}" />
     </Style>
     <Style Selector="Button.panel.primary">
         <Setter Property="Background" Value="{DynamicResource PanelAccent}" />
@@ -426,7 +465,7 @@
         <Setter Property="Foreground" Value="{DynamicResource PanelOnAccent}" />
     </Style>
     <Style Selector="Button.panel.quiet">
-        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Background" Value="{DynamicResource PanelTintClear}" />
         <Setter Property="Foreground" Value="{DynamicResource PanelAccent}" />
     </Style>
 

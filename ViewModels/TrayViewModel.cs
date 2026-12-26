@@ -12,6 +12,11 @@ public sealed class TrayViewModel(MainViewModel main)
     {
         get
         {
+            if (Main.HasAgentJobs)
+            {
+                var shared = Main.SharedProtection;
+                return shared.Active ? $"{shared.Status} · {shared.Computer.Text}" : shared.Status;
+            }
             if (Main.IsTimedSession)
             {
                 return OperatingSystem.IsLinux() ? Main.StatusText : $"{Main.StatusText} · {Main.RemainingText}";
@@ -23,7 +28,7 @@ public sealed class TrayViewModel(MainViewModel main)
     }
 
     public string ToggleSessionHeader => Main.HasSession
-        ? Localization.T("menu.stop")
+        ? Localization.T(Main.HasAgentJobs ? "shared.stop" : "menu.stop")
         : $"{Localization.T("menu.start")} · {Localization.FormatDuration(Main.SelectedDurationMinutes)}";
 
     public string TrayToolTip => FormatToolTip(SessionHeader, Detail, Notice);
@@ -32,6 +37,11 @@ public sealed class TrayViewModel(MainViewModel main)
     {
         get
         {
+            if (Main.HasAgentJobs)
+            {
+                var shared = Main.SharedProtection;
+                return shared.Active ? shared.Detail : null;
+            }
             if (Main.HasSession)
             {
                 return Main.IsTimedSession || Main.IsPaused || Main.IsProcessSession ||
@@ -43,7 +53,18 @@ public sealed class TrayViewModel(MainViewModel main)
         }
     }
 
-    public string? Notice => Main.ErrorText;
+    public string? Notice
+    {
+        get
+        {
+            if (!Main.HasAgentJobs)
+            {
+                return Main.ErrorText;
+            }
+            var notice = Main.HasSession ? $"{Main.PersonalTitle} · {Main.AgentSummary}" : Main.AgentSummary;
+            return Main.ErrorText is { } error ? $"{error} · {notice}" : notice;
+        }
+    }
 
     internal static string FormatToolTip(string header, string? detail, string? notice)
     {

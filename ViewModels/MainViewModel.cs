@@ -26,6 +26,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         _session = new AwakeSession(provider, clock, post);
         _session.Changed += Refresh;
         _session.TimeChanged += RefreshCountdown;
+        _session.PowerObserved += OnPowerObserved;
 
         // Hydrate the complete snapshot without firing change handlers or saving partial defaults.
         Localization.SetLanguage(settings.Language);
@@ -118,7 +119,8 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public bool EffectiveLid => IsSessionActive && _session.Applied.ClosedLid && !_session.Lost;
     internal bool DisplayChecked => IsSessionActive ? EffectiveDisplay : PreventDisplaySleep;
     internal bool LidChecked => IsSessionActive ? EffectiveLid : AllowClosedLid;
-    internal TrayVisual TrayVisual => _session.Phase switch
+    internal TrayVisual TrayVisual => HasAgentJobs ? SharedProtection.Visual : ManualTrayVisual;
+    private TrayVisual ManualTrayVisual => _session.Phase switch
     {
         _ when StartupBlocked => new(TrayMark.Recovery),
         SessionPhase.Starting or SessionPhase.Stopping or SessionPhase.Updating => new(TrayMark.Pending),
@@ -151,6 +153,15 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         get
         {
             var power = PowerWarning;
+            if (AgentWarning is { } warning && power != warning)
+            {
+                power = power is null ? warning : $"{power} {warning}";
+            }
+            if (Agents?.LastFailedJob is { } number)
+            {
+                var failed = string.Format(Localization.T("agents.failed"), number);
+                power = power is null ? failed : $"{power} {failed}";
+            }
             if (_settingsWarning is null)
             {
                 return power;
@@ -164,7 +175,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     {
         get
         {
-            if (PendingLidRestore && IsSessionActive)
+            if (PendingLidRestore && (IsSessionActive || HasAgentJobs))
             {
                 return Localization.T("recovery.pending");
             }
@@ -528,6 +539,11 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         }
         _session.Changed -= Refresh;
         _session.TimeChanged -= RefreshCountdown;
+        _session.PowerObserved -= OnPowerObserved;
+        if (Agents is { } agents)
+        {
+            agents.PowerObserved -= OnPowerObserved;
+        }
         _session.Dispose();
         _disposed = true;
     }

@@ -11,6 +11,7 @@ internal sealed class GlobalShortcutsWindows(Action<GlobalShortcut> activated) :
     private const uint Control = 0x0002;
     private const uint Shift = 0x0004;
     private const uint NoRepeat = 0x4000;
+    private const int HotKeyAlreadyRegistered = 1409;
     private const int ToggleId = 1;
     private const int ExtendId = 2;
     private static readonly nint MessageOnlyParent = -3; // HWND_MESSAGE
@@ -25,33 +26,45 @@ internal sealed class GlobalShortcutsWindows(Action<GlobalShortcut> activated) :
     private bool _toggle;
     private bool _extend;
 
-    public bool TryRegister(GlobalShortcut shortcut)
+    public ShortcutRegistrationFailure? Register(GlobalShortcut shortcut)
     {
-        if (_window == 0 && !TryCreateWindow())
+        if (_window == 0 && CreateWindow() is { } failure)
         {
-            return false;
+            return failure;
         }
 
-        const uint modifiers = Alt | Control | Shift | NoRepeat;
+        // The standard Russian layout maps Ф and У to VK_A and VK_E.
         return shortcut switch
         {
-            GlobalShortcut.Toggle => _toggle = RegisterHotKey(_window, ToggleId, modifiers, 'A'),
-            GlobalShortcut.Extend => _extend = RegisterHotKey(_window, ExtendId, modifiers, 'E'),
-            _ => false
+            GlobalShortcut.Toggle => Register(ToggleId, 'A', out _toggle),
+            GlobalShortcut.Extend => Register(ExtendId, 'E', out _extend),
+            _ => throw new ArgumentOutOfRangeException(nameof(shortcut))
         };
     }
 
-    private bool TryCreateWindow()
+    private ShortcutRegistrationFailure? Register(int id, char key, out bool registered)
+    {
+        registered = RegisterHotKey(_window, id, Alt | Control | Shift | NoRepeat, key);
+        if (registered)
+        {
+            return null;
+        }
+
+        int error = Marshal.GetLastPInvokeError();
+        return new($"{nameof(RegisterHotKey)} ({key})", error, error == HotKeyAlreadyRegistered);
+    }
+
+    private ShortcutRegistrationFailure? CreateWindow()
     {
         if (s_active is not null)
         {
-            return false;
+            return new("Windows shortcut window already created");
         }
 
         _module = GetModuleHandleW(null);
         if (_module == 0)
         {
-            return false;
+            return new(nameof(GetModuleHandleW), Marshal.GetLastPInvokeError());
         }
 
         var windowClass = new WindowClass
@@ -63,18 +76,18 @@ internal sealed class GlobalShortcutsWindows(Action<GlobalShortcut> activated) :
         _classAtom = RegisterClassW(in windowClass);
         if (_classAtom == 0)
         {
-            return false;
+            return new(nameof(RegisterClassW), Marshal.GetLastPInvokeError());
         }
 
         // The message-only window remains available when the tray panel is closed or hidden.
         _window = CreateWindowExW(0, _classAtom, null, 0, 0, 0, 0, 0, MessageOnlyParent, 0, _module, 0);
         if (_window == 0)
         {
-            return false;
+            return new(nameof(CreateWindowExW), Marshal.GetLastPInvokeError());
         }
 
         s_active = this;
-        return true;
+        return null;
     }
 
     private static nint OnWindowMessage(nint window, uint message, nuint wParam, nint lParam)
@@ -151,20 +164,20 @@ internal sealed class GlobalShortcutsWindows(Action<GlobalShortcut> activated) :
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate nint WindowProc(nint window, uint message, nuint wParam, nint lParam);
 
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern nint GetModuleHandleW(string? moduleName);
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern ushort RegisterClassW(in WindowClass windowClass);
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern nint CreateWindowExW(uint exStyle, nint classAtom, string? windowName, uint style,
         int x, int y, int width, int height, nint parent, nint menu, nint instance, nint parameter);
 
     [DllImport("user32.dll", ExactSpelling = true)]
     private static extern nint DefWindowProcW(nint window, uint message, nuint wParam, nint lParam);
 
-    [DllImport("user32.dll", ExactSpelling = true)]
+    [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool RegisterHotKey(nint window, int id, uint modifiers, uint key);
 

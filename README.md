@@ -36,7 +36,7 @@ AmphetamineNet keeps the computer awake for a set time or indefinitely on **macO
 - **Until** takes a local time today or tomorrow. **Process** follows an already running process by PID and start time. Losing access or exiting ends the session. Stopping a session never terminates the selected process.
 - Select **Only on AC power** before starting. On battery or unknown power the app releases its requests. A duration resumes with its remaining time. Absolute deadlines and process exits still apply during the pause.
 - **Profiles** saves named combinations of duration, display, lid and power options. A profile starts one session without changing the usual quick-start preferences.
-- Open **Appearance** from the tray or the panel. Keep **System** (default) or select one of 18 illustrated themes. The panel and custom timer use the same palette. Changing themes keeps the current session and its deadline.
+- Choose **Themes** at the bottom of the panel. Keep **System** (default) or select one of 18 illustrated themes. The panel and custom timer use the same palette. Changing themes keeps the current session and its deadline.
 - **Animations** controls the tray icon, flyout transitions and landscape. The landscape pauses when you minimize or close the panel or switch to the mini panel. The native macOS tray also respects **Reduce Motion** without changing the saved preference. With animations off, the scene still shows how far the timer has progressed.
 - Open the panel from the tray to see the session status, applied options, remaining time and end time. On Linux the panel opens at startup, including on desktops without a tray.
 - The tray menu shows status and warnings, offers start and stop, and lets you extend a timed session by 15 minutes. Quick starts for 15, 30 and 60 minutes appear when available. Choose the full set of durations from **Timer**. Selecting a duration starts a session or restarts its timer.
@@ -102,17 +102,44 @@ If the Mac app stops unexpectedly, the next launch checks its local recovery rec
 
 ## Settings and quick actions
 
-Use the sliders button beside **Appearance**. Opening at login and starting a session when the app opens are separate, opt-in settings. A second launch cannot create another session owner. On macOS, move the app out of the disk image before enabling login. Login registration is per user through a LaunchAgent on macOS, Run on Windows or XDG Autostart on Linux.
+Choose **Settings** next to **Themes** at the bottom of the panel. Opening at login and starting a session when the app opens are separate, opt-in settings. A second launch cannot create another session owner. On macOS, move the app out of the disk image before enabling login. Login registration is per user through a LaunchAgent on macOS, Run on Windows or XDG Autostart on Linux.
 
 | Action | macOS | Windows | Linux |
 | --- | --- | --- | --- |
 | Start or stop | ⌘⌥⇧ A | Ctrl+Alt+Shift+A | Desktop shortcut shown in Settings |
 | Add 15 minutes | ⌘⌥⇧ E | Ctrl+Alt+Shift+E | Desktop shortcut shown in Settings |
-| Configurable tray action | Right-click, Control-click or Option-click | Primary click | Primary activation, if forwarded |
+| Configurable tray action | Right-click, ⌥ Option + left-click or Control + left-click | Primary click | Primary activation, if forwarded |
 
-Global shortcuts are off by default. On Mac the keys use the physical US positions. The default tray action opens the menu. If an action cannot run, the panel opens. On battery the icon refreshes less often while idle. Transitions, hover and the visible preview retain their normal timing.
+**On Mac, a plain left-click always opens or closes the menu.** Choose **Settings → Tray icon action → Start / Stop** or **+15 min** for a quick action. Hold ⌥ Option or Control and left-click the menu bar icon, or just right-click it. All three gestures run the same action, even with global shortcuts turned off. The default **Menu** setting makes all three open the menu. If an action cannot run, the panel opens.
 
-**Status** shows the session, power source or reduced motion, and the installed version. **Check for updates** requests the latest stable release from GitHub only on demand. A newer release opens in the browser on a separate click. Installation is manual.
+Global shortcuts are off by default. On Mac the keys use the physical US positions. Toggle controls your manual session. Extend adds 15 minutes to a running duration timer. The panel explains unavailable actions. A conflicting key is identified in Settings. Both keys stay unregistered until you retry. On battery the icon refreshes less often while idle. Transitions, hover and the visible preview retain their normal timing.
+
+**Status** shows the session, current power source and installed version. When motion is off, the power source stays visible alongside that setting. **Check for updates** requests the latest stable release from GitHub only on demand. A newer release opens in the browser on a separate click. Installation is manual.
+
+## Local AI agents (MCP)
+
+Ask an agent to keep the computer awake while it builds a project. A second chat can request the display for an export. When the export finishes, the display can dim again while the build keeps running. Stopping your manual timer leaves both agents’ jobs alone.
+
+### Connect once
+
+1. Run AmphetamineNet 1.2.0 or later. Turn on **Settings → Local agents (MCP)** and keep the app running. Access is off by default.
+2. Configure a local `stdio` server in your MCP client. Set the command to the absolute path of the same executable and pass `--mcp` as its only argument. For a local Release build on macOS, run this from the project root in a second terminal.
+
+   ```sh
+   codex mcp add amphetaminenet -- "$PWD/bin/Release/net10.0/AmphetamineNet" --mcp
+   ```
+
+3. In a new chat, ask **“Call `awake_status` without arguments and report the active jobs. Don’t start a session.”** A response with `activeJobs`, `pendingJobs` and `manualActive` confirms the desktop app is reachable. Listing the tools alone only tests the bridge.
+
+### Use it in a chat
+
+> Keep my Mac awake while you run the tests. Let the display sleep. Create a separate job for this chat, confirm it is active and release only that job on completion or error.
+
+Each task gets a fresh `requestId` and its own `leaseId` from `awake_acquire`. Use the same connection and lease to check, change or release that job. The app combines active requests and releases its last hold when they all finish. The OS decides when to sleep.
+
+**If the agent disconnects**, a timed job still expires. An indefinite job stays active until you expand **AI jobs**, select it with the arrows and end it. Disabling MCP blocks further commands and preserves existing jobs.
+
+[Подключение на русском, примеры для двух чатов и описание инструментов](docs/mcp.ru.md)
 
 ## Windows and Linux
 
@@ -156,7 +183,7 @@ On macOS, the standard .NET 10 apphost launch loads the CVDisplayLink fix direct
 
 ### Local self-contained builds
 
-The project defaults to version `1.1.0`. When building on a Mac, `AmphetamineNet.csproj` compiles the native libraries for the selected macOS RID.
+The project defaults to version `1.2.0`. When building on a Mac, `AmphetamineNet.csproj` compiles the native libraries for the selected macOS RID.
 
 ```bash
 dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 --self-contained true -o publish/osx-arm64
@@ -170,7 +197,7 @@ Run the executable from its output directory on the matching OS and architecture
 ### Build a DMG locally
 
 ```bash
-version=1.1.0
+version=1.2.0
 
 dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 -o publish/osx-arm64 --self-contained true \
   -p:Version="$version" -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
@@ -192,7 +219,7 @@ packaging/macos/create-app-dmg.sh \
 
 Use one release path per version. For a manually chosen version, check the tags on GitHub and push only the intended tag. The automatic patch release uses a separate push to `release`.
 
-Each package has a corresponding `.sha256sum` file. For example, version `1.1.0` uses `AmphetamineNet-1.1.0-win-x64.zip` and `AmphetamineNet-1.1.0-linux-x64.tar.gz`. These self-contained archives hold an application folder. Extract the archive and run `AmphetamineNet.exe` on Windows or `./AmphetamineNet` on Linux from that folder.
+Each package has a corresponding `.sha256sum` file. For example, version `1.2.0` uses `AmphetamineNet-1.2.0-win-x64.zip` and `AmphetamineNet-1.2.0-linux-x64.tar.gz`. These self-contained archives hold an application folder. Extract the archive and run `AmphetamineNet.exe` on Windows or `./AmphetamineNet` on Linux from that folder.
 
 **macOS note:** DMGs are unsigned (no Apple Developer ID). On first launch, right-click the app
 → **Open** to bypass Gatekeeper's unidentified-developer warning.
@@ -216,6 +243,10 @@ AmphetamineNet/
     Localization.cs         # tray UI strings for major languages
     TrayIconPainter.cs      # mode and option glyphs for tray and panel (SkiaSharp)
     AwakeSession.cs          # session lifecycle, timing and recovery
+    SharedPowerRequests.cs  # combines independent sessions into one OS request
+    AgentSessions.cs        # per-job options, lifetime and ownership
+    McpProtocol.cs          # stdio and tool descriptions
+    McpPipe.cs              # local desktop transport
     IKeepAwakeProvider.cs    # platform provider contract
     MacKeepAwakeService.cs  # IOPM assertions, clamshell state, pmset orchestration
     WindowsKeepAwakeProvider.cs # Windows Power Requests

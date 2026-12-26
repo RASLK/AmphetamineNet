@@ -2,6 +2,7 @@ using AmphetamineNet.Services;
 using AmphetamineNet.ViewModels;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Threading;
 using static AmphetamineNet.Services.Localization;
 
 namespace AmphetamineNet.Views;
@@ -12,6 +13,7 @@ internal sealed partial class PreferencesPage : UserControl
     private readonly DesktopPreferences _state;
     private readonly Action _quickChanged;
     private readonly Action _back;
+    private bool _attached;
     private bool _refreshing;
     private bool _status;
     private int _revision;
@@ -30,6 +32,7 @@ internal sealed partial class PreferencesPage : UserControl
         SessionPanel.EnableRowTap(LoginRow, LoginSwitch);
         SessionPanel.EnableRowTap(StartRow, StartSwitch);
         SessionPanel.EnableRowTap(KeysRow, KeysSwitch);
+        SessionPanel.EnableRowTap(McpRow, McpSwitch);
         LoginSwitch.IsCheckedChanged += (_, _) =>
         {
             if (!_refreshing)
@@ -49,6 +52,13 @@ internal sealed partial class PreferencesPage : UserControl
             if (!_refreshing)
             {
                 _ = state.SetShortcutsAsync(KeysSwitch.IsChecked == true);
+            }
+        };
+        McpSwitch.IsCheckedChanged += (_, _) =>
+        {
+            if (!_refreshing)
+            {
+                main.EnableMcp = McpSwitch.IsChecked == true;
             }
         };
         Configure.Click += (_, _) => _ = state.ConfigureAsync();
@@ -91,25 +101,46 @@ internal sealed partial class PreferencesPage : UserControl
 
     internal void Attach()
     {
+        _attached = true;
         _state.Changed += Refresh;
+        _state.PowerChanged += RefreshPower;
         _main.MenuChanged += Refresh;
         _main.PreferencesChanged += Refresh;
+        _main.AppearanceChanged += RefreshPower;
         _status = false;
         Refresh();
         if (RecoveryBody.IsVisible)
         {
-            Quit.Focus();
+            FocusEntry(Quit);
         }
         else
         {
-            SettingsTab.Focus();
+            FocusEntry(SettingsTab);
             _ = ReadPageAsync();
+        }
+    }
+
+    private void FocusEntry(Button target)
+    {
+        if (!target.Focus())
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (target.IsEffectivelyVisible && !IsKeyboardFocusWithin)
+                {
+                    target.Focus();
+                }
+            }, DispatcherPriority.Loaded);
         }
     }
 
     private async Task ReadPageAsync()
     {
         var revision = ++_revision;
+        if (_status)
+        {
+            return;
+        }
         while (_state.Busy)
         {
             await _state.Operation;
@@ -118,15 +149,19 @@ internal sealed partial class PreferencesPage : UserControl
                 return;
             }
         }
-        await (_status ? _state.ReadPowerAsync() : _state.ReadLoginAsync());
+        await _state.ReadLoginAsync();
     }
 
     internal void Detach()
     {
         ++_revision;
+        _attached = false;
+        _state.MonitorPower(false);
         _state.Changed -= Refresh;
+        _state.PowerChanged -= RefreshPower;
         _main.MenuChanged -= Refresh;
         _main.PreferencesChanged -= Refresh;
+        _main.AppearanceChanged -= RefreshPower;
     }
 
     internal void Refresh()
@@ -139,8 +174,18 @@ internal sealed partial class PreferencesPage : UserControl
             Navigation.IsVisible = !recovery;
             SettingsBody.IsVisible = !recovery && !_status;
             StatusBody.IsVisible = !recovery && _status;
+            if (_attached)
+            {
+                _state.MonitorPower(StatusBody.IsVisible);
+            }
             Failure.Text = _state.Error is { } key ? T(key) : _main.ErrorText;
-            Failure.IsVisible = !string.IsNullOrEmpty(Failure.Text);
+            FailureBanner.IsVisible = !string.IsNullOrEmpty(Failure.Text);
+            var feedback = _state.ShortcutFeedback;
+            ActionFeedbackText.Text = feedback is null ? null : T(feedback);
+            ActionFeedbackText.Classes.Set("warning", feedback != "prefs.shortcutExtended");
+            ActionFeedback.Classes.Set("warning", feedback != "prefs.shortcutExtended");
+            ActionFeedback.Classes.Set("preference-success", feedback == "prefs.shortcutExtended");
+            ActionFeedback.IsVisible = feedback is not null;
             if (recovery)
             {
                 var decision = _state.Recovery == MacSleepRecoveryStatus.DecisionRequired;
@@ -152,17 +197,18 @@ internal sealed partial class PreferencesPage : UserControl
                 Restore.IsEnabled = Leave.IsEnabled = !_state.Busy;
                 return;
             }
-            SettingsTab.Content = T("prefs.title");
-            StatusTab.Content = T("prefs.status");
-            SettingsTab.Classes.Set("current", !_status);
-            StatusTab.Classes.Set("current", _status);
+            ShowChoice(SettingsTab, "prefs.title", !_status);
+            ShowChoice(StatusTab, "prefs.status", _status);
             Back.Content = T("prefs.done");
             if (_status)
             {
-                Provider.Text = OperatingSystem.IsMacOS() ? "macOS · IOKit"
+                StatusTitle.Text = T("prefs.sessionStatus");
+                var provider = OperatingSystem.IsMacOS() ? "macOS · IOKit"
                     : OperatingSystem.IsWindows() ? "Windows · Power Requests" : "Linux · logind / ScreenSaver";
-                Session.Text = _main.StatusText + Environment.NewLine + _main.DetailText;
-                Power.Text = _state.Motion is { } motion ? T(motion) : "…";
+                Provider.Text = string.Format(T("prefs.provider"), provider);
+                Session.Text = SessionSummary();
+                RefreshPower();
+                UpdatesTitle.Text = T("prefs.updates");
                 VersionText.Text = $"AmphetamineNet  {ReleaseCheck.Current}";
                 CheckHint.Text = T(_state.Checked && _state.Update == null ? "prefs.current" : "prefs.manual");
                 Check.Content = _state.Update is { } version ? string.Format(T("prefs.available"), version)
@@ -170,25 +216,51 @@ internal sealed partial class PreferencesPage : UserControl
                 Check.IsEnabled = !_state.Busy;
                 return;
             }
-            ShowSwitch(LoginTitle, LoginSwitch, "prefs.login", _state.LoginEnabled);
-            ShowSwitch(StartTitle, StartSwitch, "prefs.start", _main.StartWithSession);
-            ShowSwitch(KeysTitle, KeysSwitch, "prefs.keys", _state.ShortcutsActive);
+            StartupTitle.Text = T("prefs.startup");
+            LoginHint.Text = T(!_state.LoginRead ? _state.Busy ? "prefs.loginReading" : "prefs.loginUnknown" :
+                !_state.LoginSupported ? "prefs.unsupported" : _state.LoginEnabled ? "prefs.loginHint" : "prefs.loginOff");
+            StartHint.Text = _main.StartWithSession
+                ? string.Format(T("prefs.startHint"), FormatDuration(_main.SelectedDurationMinutes))
+                : T("prefs.startOff");
+            KeysExplanation.Text = T(_state.ShortcutsActive ? "prefs.keysHint" : "prefs.keysOff");
+            ShowSwitch(LoginTitle, LoginSwitch, "prefs.login", LoginHint.Text, _state.LoginEnabled);
+            ShowSwitch(StartTitle, StartSwitch, "prefs.start", StartHint.Text, _main.StartWithSession);
+            ShowSwitch(KeysTitle, KeysSwitch, "prefs.keys", KeysExplanation.Text, _state.ShortcutsActive);
+            McpHint.Text = T(_main.EnableMcp ? "prefs.mcpHint" : "prefs.mcpOff");
+            ShowSwitch(McpTitle, McpSwitch, "prefs.mcp", McpHint.Text, _main.EnableMcp);
             LoginSwitch.IsEnabled = !_state.Busy && _state.LoginRead && _state.LoginSupported;
-            LoginHint.Text = T("prefs.unsupported");
-            LoginHint.IsVisible = !_state.Busy && !_state.LoginSupported;
-            KeysHint.Text = _main.GlobalShortcutsEnabled && !_state.ShortcutsActive && !_state.Busy
-                ? T("prefs.keysError") : _state.ShortcutHint;
+            KeysHint.Text = _state.ShortcutHint;
+            ShortcutProblemText.Text = _state.ShortcutError is { } shortcutError ? T(shortcutError) : null;
+            if (_state.ShortcutConflictBinding is { } binding)
+            {
+                ShortcutProblemText.Text = $"{binding} · {T("prefs.keysConflict")}";
+            }
+            ShortcutProblem.IsVisible = ShortcutProblemText.Text is not null;
+            KeysHint.IsVisible = !ShortcutProblem.IsVisible;
             KeysSwitch.IsEnabled = Configure.IsEnabled = !_state.Busy;
             Configure.IsVisible = _state.CanConfigure;
+            ShortcutBindings.IsVisible = KeysHint.IsVisible || Configure.IsVisible;
             Configure.Content = T("prefs.configure");
             QuickOptions.IsVisible = _state.NativeMenuBar || !OperatingSystem.IsMacOS();
-            QuickTitle.Text = T(_state.NativeMenuBar ? "prefs.alt" : "prefs.quick");
-            Menu.Content = T("prefs.menu");
-            Toggle.Content = T("prefs.toggle");
-            Extend.Content = T("panel.extend");
-            Menu.Classes.Set("current", _main.QuickAction == "menu");
-            Toggle.Classes.Set("current", _main.QuickAction == "toggle");
-            Extend.Classes.Set("current", _main.QuickAction == "extend");
+            QuickTitle.Text = T("prefs.tray");
+            ShowChoice(Menu, "prefs.menu", _main.QuickAction == "menu");
+            ShowChoice(Toggle, "prefs.toggle", _main.QuickAction == "toggle");
+            ShowChoice(Extend, "panel.extend", _main.QuickAction == "extend");
+            if (_state.NativeMenuBar)
+            {
+                QuickHint.Text = _main.QuickAction == "menu" ? T("prefs.altMenuHint") :
+                    string.Format(T("prefs.altHint"), _main.QuickAction == "toggle" ? Toggle.Content : Extend.Content);
+            }
+            else
+            {
+                var hint = T(_main.QuickAction switch
+                {
+                    "toggle" => "prefs.toggleHint",
+                    "extend" => "prefs.extendHint",
+                    _ => "prefs.menuHint",
+                });
+                QuickHint.Text = string.Format(T("prefs.quickHint"), hint);
+            }
         }
         finally
         {
@@ -196,10 +268,54 @@ internal sealed partial class PreferencesPage : UserControl
         }
     }
 
-    private static void ShowSwitch(TextBlock label, ToggleSwitch toggle, string key, bool value)
+    private string SessionSummary()
+    {
+        if (!_main.HasAgentJobs)
+        {
+            return _main.StatusText + Environment.NewLine + _main.DetailText;
+        }
+        var summary = _main.AgentSummary;
+        if (_main.HasSession || _main.IsBusy || _main.CanRetry)
+        {
+            return summary + Environment.NewLine + T("agents.manual") + " · " + _main.StatusText;
+        }
+        var protection = _main.AgentProtectionText;
+        return summary == protection ? summary : summary + Environment.NewLine + protection;
+    }
+
+    private void RefreshPower()
+    {
+        if (!_attached || !StatusBody.IsVisible)
+        {
+            return;
+        }
+        var motion = _main.MotionEnabled;
+        var text = T(_state.OnMains switch
+        {
+            true => "prefs.mains",
+            false => motion ? "prefs.saver" : "prefs.battery",
+            null => "prefs.unknown"
+        });
+        if (Power.Text != text)
+        {
+            Power.Text = text;
+        }
+        MotionStatus.Text = motion ? null : T("prefs.still");
+        MotionStatus.IsVisible = !motion;
+    }
+
+    private static void ShowSwitch(TextBlock label, ToggleSwitch toggle, string key, string help, bool value)
     {
         label.Text = T(key);
         AutomationProperties.SetName(toggle, label.Text);
+        AutomationProperties.SetHelpText(toggle, help);
         toggle.IsChecked = value;
+    }
+
+    private static void ShowChoice(Button button, string key, bool selected)
+    {
+        button.Content = T(key);
+        button.Classes.Set("current", selected);
+        AutomationProperties.SetItemStatus(button, selected ? T("theme.selected") : string.Empty);
     }
 }

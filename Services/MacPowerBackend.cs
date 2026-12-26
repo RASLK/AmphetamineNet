@@ -21,7 +21,7 @@ internal interface IMacPowerBackend
     MacSleepState ReadSleepState(bool expectedDisabled, CancellationToken cancellationToken);
     bool TrySetClamshellProtection(bool disable, CancellationToken cancellationToken);
     void CloseClamshellConnection();
-    bool EnsurePowerProtect(Action? prepare, Action? finish, CancellationToken cancellationToken);
+    bool EnsurePowerProtect(bool allowAuthorization, Action? prepare, Action? finish, CancellationToken cancellationToken);
     bool TrySetSleepDisabled(bool disable, CancellationToken cancellationToken, Action? onStarted = null);
     void EnsureSleepCommandFinished();
 }
@@ -116,8 +116,8 @@ internal sealed class MacPowerBackend : IMacPowerBackend
         _clamshellConnection = 0;
     }
 
-    public bool EnsurePowerProtect(Action? prepare, Action? finish, CancellationToken cancellationToken) =>
-        _powerProtect.EnsureInstalled(prepare, finish, cancellationToken);
+    public bool EnsurePowerProtect(bool allowAuthorization, Action? prepare, Action? finish, CancellationToken cancellationToken) =>
+        _powerProtect.EnsureInstalled(allowAuthorization, prepare, finish, cancellationToken);
 
     public bool TrySetSleepDisabled(bool disable, CancellationToken cancellationToken, Action? onStarted = null) =>
         _powerProtect.TrySetSleepDisabled(disable, cancellationToken, onStarted);

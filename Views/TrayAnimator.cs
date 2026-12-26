@@ -58,7 +58,7 @@ internal sealed class TrayAnimator : IDisposable
     internal static TrayFrame Snapshot(MainViewModel main)
     {
         var theme = main.Theme == "system" ? SystemTheme : main.Theme;
-        return TrayFrame.Create(main.TrayVisual, theme, main.SessionProgress, main.IsSessionActive && main.OnlyOnMains);
+        return TrayFrame.Create(main.TrayVisual, theme, main.TrayProgress, main.TrayMains);
     }
 
     private void ThemeChanged(object? sender, EventArgs args) => Refresh();

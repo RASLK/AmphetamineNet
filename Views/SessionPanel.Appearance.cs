@@ -30,7 +30,7 @@ internal sealed partial class SessionPanel
     private long? _resizeStart;
     private double? _extensionStart;
     private Vector _offset;
-    private (SessionPhase Phase, bool Partial, DateTimeOffset? End, bool Display, bool Lid)? _lastState;
+    private (SessionPhase Phase, bool Partial, DateTimeOffset? End, bool Display, bool Lid, TrayVisual Visual)? _lastState;
     private int _themePage = -1;
 
     private bool InTransition => _entering is not null || OutgoingTheme.IsVisible;
@@ -203,7 +203,8 @@ internal sealed partial class SessionPanel
 
     private void TranslateAppearance()
     {
-        AppearanceText.Text = AppearanceHeading.Text = Localization.T("theme.title");
+        AppearanceText.Text = Localization.T("theme.short");
+        AppearanceHeading.Text = Localization.T("theme.title");
         AppearanceDone.Content = Localization.T("theme.done");
         AutomationProperties.SetName(AppearanceButton, AppearanceText.Text);
         MotionText.Text = Localization.T("theme.motion");
@@ -325,7 +326,9 @@ internal sealed partial class SessionPanel
 
     private void AnimateSessionChange()
     {
-        var state = (_main.Session.Phase, _main.IsPartial, _main.Session.EndsAt, _main.DisplayChecked, _main.LidChecked);
+        var shared = _main.HasAgentJobs ? _main.SharedProtection : default;
+        var end = _main.HasAgentJobs ? shared.Computer.Timer?.EndsAt : _main.Session.EndsAt;
+        var state = (_main.Session.Phase, _main.IsPartial, End: end, _main.DisplayChecked, _main.LidChecked, shared.Visual);
         if (_lastState != state && _lastState.HasValue && !_main.IsBusy)
         {
             // A switch changes the header, not the pointer targets underneath it.
@@ -333,7 +336,7 @@ internal sealed partial class SessionPanel
             var from = Winter.Progress;
             var extending = !_compact &&
                 _lastState.Value.Phase == SessionPhase.Active && state.Phase == SessionPhase.Active &&
-                state.EndsAt > _lastState.Value.End && from < _main.SessionProgress;
+                state.End > _lastState.Value.End && from < _main.TrayProgress;
             if (extending)
             {
                 _extensionStart = null;
@@ -351,7 +354,7 @@ internal sealed partial class SessionPanel
     {
         var festive = _main.Theme == "newyear";
         Winter.IsVisible = !_compact && festive;
-        Winter.IsAwake = _main.IsSessionActive;
+        Winter.IsAwake = _main.TrayVisual.Mark is TrayMark.Unlimited or TrayMark.Timed or TrayMark.Process;
         Sky.IsVisible = !_compact && !festive;
         UpdateSurround();
         UpdateClock();
@@ -514,7 +517,7 @@ internal sealed partial class SessionPanel
 
     private void ApplyTransition(double remaining)
     {
-        if (_extensionStart is double start && _main.SessionProgress is double target)
+        if (_extensionStart is double start && _main.TrayProgress is double target)
         {
             DrawProgress(target + (start - target) * remaining);
         }
@@ -541,7 +544,7 @@ internal sealed partial class SessionPanel
         if (_extensionStart.HasValue)
         {
             _extensionStart = null;
-            DrawProgress(_main.SessionProgress);
+            DrawProgress(_main.TrayProgress);
         }
         _firstFrame = null;
         if (_entering is not null)

@@ -3,7 +3,47 @@ namespace AmphetamineNet.ViewModels;
 public sealed partial class MainViewModel
 {
     internal event Action? PreferencesChanged;
+    internal event Action? McpPreferenceChanged;
+    internal event Action? PowerObserved;
     internal bool StartupBlocked { get; private set; }
+
+    internal (bool Observed, bool? OnMains) SessionPower
+    {
+        get
+        {
+            var observed = _session.ObservesPower;
+            var reading = _session.PowerSample;
+            if (Agents is { } agents)
+            {
+                foreach (var job in agents.Jobs)
+                {
+                    observed |= job.Session.ObservesPower;
+                    if (job.Session.PowerSample is { } sample && (reading is null || sample.Timestamp > reading.Value.Timestamp))
+                    {
+                        reading = sample;
+                    }
+                }
+            }
+            return (observed, reading?.OnMains);
+        }
+    }
+
+    private void OnPowerObserved() => PowerObserved?.Invoke();
+
+    internal bool EnableMcp
+    {
+        get => _settings.EnableMcp;
+        set
+        {
+            if (!_session.IsClosing && value != EnableMcp)
+            {
+                _settings.EnableMcp = value;
+                PersistSettings();
+                McpPreferenceChanged?.Invoke();
+                PreferencesChanged?.Invoke();
+            }
+        }
+    }
 
     internal void BlockStartup(bool blocked)
     {

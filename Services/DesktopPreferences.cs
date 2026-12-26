@@ -1,18 +1,30 @@
 using System.Diagnostics;
+using Avalonia.Threading;
 using AmphetamineNet.ViewModels;
 
 namespace AmphetamineNet.Services;
 
 /// <summary>One UI-thread owner, independent of the lifetime of a particular flyout.</summary>
 internal sealed class DesktopPreferences(MainViewModel main, MacKeepAwakeService? mac,
-    bool nativeMenuBar, Action showPanel, LoginStartup? loginStartup = null) : IAsyncDisposable
+    bool nativeMenuBar, Action showPanel, LoginStartup? loginStartup = null,
+    Func<Action<GlobalShortcut>, IGlobalShortcutRegistration?>? shortcutRegistration = null) : IAsyncDisposable
 {
+    private static readonly TimeSpan PowerInterval = TimeSpan.FromSeconds(1);
     private readonly CancellationTokenSource _lifetime = new();
     private Task _operation = Task.CompletedTask;
     private LoginStartup? _login = loginStartup;
     private GlobalShortcuts? _shortcuts;
     private LinuxShortcuts? _portal;
+    private IDisposable? _shortcutFeedbackTimeout;
+    private GlobalShortcut? _shortcutConflict;
+    private DispatcherTimer? _powerTimer;
+    private Task<bool?>? _powerRead;
+    private int _powerRevision;
+    private bool _monitorPower;
     internal event Action? Changed;
+    internal event Action? PowerChanged;
+    internal event Action? ShortcutFeedbackChanged;
+    internal event Action<string>? ShortcutSucceeded;
     internal Task Operation => _operation;
     internal bool Busy { get; private set; }
     internal bool LoginRead { get; private set; }
@@ -22,7 +34,11 @@ internal sealed class DesktopPreferences(MainViewModel main, MacKeepAwakeService
     internal bool ShortcutsActive => _shortcuts != null || _portal?.IsActive == true;
     internal bool CanConfigure => _portal?.CanConfigure == true;
     internal string? Error { get; private set; }
-    internal string? Motion { get; private set; }
+    internal string? ShortcutError { get; private set; }
+    internal string? ShortcutErrorDetail { get; private set; }
+    internal string? ShortcutConflictBinding => _shortcutConflict is { } shortcut ? FormatNativeShortcut(shortcut) : null;
+    internal string? ShortcutFeedback { get; private set; }
+    internal bool? OnMains { get; private set; }
     internal Version? Update { get; private set; }
     internal bool Checked { get; private set; }
     internal MacSleepRecoveryStatus Recovery { get; private set; }
@@ -31,8 +47,20 @@ internal sealed class DesktopPreferences(MainViewModel main, MacKeepAwakeService
             ? string.Format(Localization.T("prefs.bindings"), p.ToggleTrigger ?? "—", p.ExtendTrigger ?? "—")
             : Localization.T("prefs.portal")
         : string.Format(Localization.T("prefs.bindings"),
-            OperatingSystem.IsMacOS() ? "⌘⌥⇧ A" : "Ctrl+Alt+Shift+A",
-            OperatingSystem.IsMacOS() ? "⌘⌥⇧ E" : "Ctrl+Alt+Shift+E");
+            FormatNativeShortcut(GlobalShortcut.Toggle), FormatNativeShortcut(GlobalShortcut.Extend));
+
+    private static string FormatNativeShortcut(GlobalShortcut shortcut)
+    {
+        string prefix = OperatingSystem.IsMacOS() ? "⌘⌥⇧ " : "Ctrl+Alt+Shift+";
+        bool russian = Localization.CurrentLanguage == "ru";
+        string key = shortcut switch
+        {
+            GlobalShortcut.Toggle => russian ? "A/Ф" : "A",
+            GlobalShortcut.Extend => russian ? "E/У" : "E",
+            _ => throw new ArgumentOutOfRangeException(nameof(shortcut))
+        };
+        return prefix + key;
+    }
 
     internal Task InitializeAsync(Task<MacSleepRecoveryStatus>? initial = null) => mac == null ? Task.CompletedTask
         : ExecuteAsync(() => ReadRecoveryAsync(null, initial), "recovery.unavailable");
@@ -96,21 +124,135 @@ internal sealed class DesktopPreferences(MainViewModel main, MacKeepAwakeService
         }
     }
 
+    private void RunGlobalShortcut(GlobalShortcut shortcut)
+    {
+        if (_lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+
+        if (shortcut == GlobalShortcut.Toggle)
+        {
+            _ = ToggleShortcutAsync();
+            return;
+        }
+
+        var endsAt = main.Session.EndsAt;
+        if (main.RunShortcut(true) && main.Session.EndsAt > endsAt)
+        {
+            SetShortcutFeedback("prefs.shortcutExtended");
+            ShortcutSucceeded?.Invoke("prefs.shortcutExtended");
+            return;
+        }
+
+        ShowShortcutFailure(main switch
+        {
+            { IsBusy: true } or { NeedsRecovery: true } or { IsPaused: true } or { Session.IsClosing: true } =>
+                "prefs.shortcutUnavailable",
+            { IsDeadlineSession: true } => "prefs.shortcutFixedDeadline",
+            { IsProcessSession: true } => "prefs.shortcutProcess",
+            { IsTimedSession: true } => "prefs.shortcutUnavailable",
+            { IsSessionActive: true } => "prefs.shortcutUnlimited",
+            _ => "prefs.shortcutNoTimer"
+        });
+    }
+
+    private async Task ToggleShortcutAsync()
+    {
+        var command = main.ToggleSessionCommand;
+        bool stopping = main.HasSession;
+        if (main.Session.IsClosing || main.IsBusy || main.NeedsRecovery ||
+            (!stopping && !main.CanStart) || !command.CanExecute(null))
+        {
+            ShowShortcutFailure("prefs.shortcutUnavailable");
+            return;
+        }
+
+        SetShortcutFeedback(null);
+        Task completion;
+        try
+        {
+            completion = command.ExecuteAsync(null);
+            await completion;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write($"Global shortcut toggle failed ({ex.GetType().Name}).");
+            if (!_lifetime.IsCancellationRequested && !main.Session.IsClosing)
+            {
+                ShowShortcutFailure("prefs.shortcutUnavailable");
+            }
+            return;
+        }
+
+        if (_lifetime.IsCancellationRequested || main.Session.IsClosing || command.ExecutionTask != completion)
+        {
+            return;
+        }
+
+        string? success = (stopping, main.Session.Phase) switch
+        {
+            (true, SessionPhase.Ended) => "prefs.shortcutStopped",
+            (false, SessionPhase.Paused) => "mode.paused",
+            (false, SessionPhase.Active) when !main.IsPartial && !main.PendingLidRestore => "prefs.shortcutStarted",
+            _ => null
+        };
+        if (success is null)
+        {
+            ShowShortcutFailure("prefs.shortcutUnavailable");
+            return;
+        }
+
+        ShortcutSucceeded?.Invoke(success);
+    }
+
+    private void ShowShortcutFailure(string feedback)
+    {
+        SetShortcutFeedback(feedback);
+        showPanel();
+    }
+
+    private void SetShortcutFeedback(string? feedback)
+    {
+        if (feedback is null && ShortcutFeedback is null)
+        {
+            return;
+        }
+
+        _shortcutFeedbackTimeout?.Dispose();
+        _shortcutFeedbackTimeout = feedback is null ? null : DispatcherTimer.RunOnce(
+            () => SetShortcutFeedback(null), TimeSpan.FromSeconds(8));
+        ShortcutFeedback = feedback;
+        ShortcutFeedbackChanged?.Invoke();
+        Changed?.Invoke();
+    }
+
     internal Task SetShortcutsAsync(bool enabled) => ExecuteAsync(async () =>
     {
-        Unregister();
         if (enabled)
         {
             await RegisterAsync(false);
+        }
+        else
+        {
+            Unregister();
+            SetShortcutFeedback(null);
         }
         main.GlobalShortcutsEnabled = ShortcutsActive;
     }, "prefs.keysError");
 
     private async Task RegisterAsync(bool existing)
     {
-        if (OperatingSystem.IsLinux())
+        if (ShortcutsActive)
         {
-            _portal = await LinuxShortcuts.TryRegisterAsync(() => Run(false), () => Run(true),
+            return;
+        }
+
+        Unregister();
+        if (OperatingSystem.IsLinux() && shortcutRegistration is null)
+        {
+            _portal = await LinuxShortcuts.TryRegisterAsync(
+                () => RunGlobalShortcut(GlobalShortcut.Toggle), () => RunGlobalShortcut(GlobalShortcut.Extend),
                 _lifetime.Token, existing, Localization.T("prefs.toggle"), Localization.T("prefs.extend"));
             if (_portal != null)
             {
@@ -119,11 +261,21 @@ internal sealed class DesktopPreferences(MainViewModel main, MacKeepAwakeService
         }
         else
         {
-            _shortcuts = GlobalShortcuts.TryRegister(() => Run(false), () => Run(true));
+            _shortcuts = GlobalShortcuts.TryRegister(
+                () => RunGlobalShortcut(GlobalShortcut.Toggle), () => RunGlobalShortcut(GlobalShortcut.Extend),
+                out var failure, shortcutRegistration);
+            if (failure is not null)
+            {
+                ShortcutError = failure.Conflict ? "prefs.keysConflict" : "prefs.keysError";
+                ShortcutErrorDetail = failure.Detail;
+                _shortcutConflict = failure.Conflict ? failure.Shortcut : null;
+                AppLog.Write($"Could not register global shortcuts. {failure.Detail}.");
+            }
         }
         if (!ShortcutsActive)
         {
-            Error = "prefs.keysError";
+            Unregister();
+            ShortcutError ??= "prefs.keysError";
         }
     }
 
@@ -134,7 +286,7 @@ internal sealed class DesktopPreferences(MainViewModel main, MacKeepAwakeService
             if (!ShortcutsActive)
             {
                 Unregister();
-                Error = "prefs.keysError";
+                ShortcutError = "prefs.keysError";
             }
             Changed?.Invoke();
         }
@@ -144,7 +296,7 @@ internal sealed class DesktopPreferences(MainViewModel main, MacKeepAwakeService
     {
         if (_portal == null || !await _portal.TryConfigureAsync(_lifetime.Token))
         {
-            Error = "prefs.keysError";
+            ShortcutError = "prefs.keysError";
         }
     }, "prefs.keysError");
 
@@ -160,12 +312,109 @@ internal sealed class DesktopPreferences(MainViewModel main, MacKeepAwakeService
         }
     }
 
-    internal Task ReadPowerAsync() => ExecuteAsync(async () =>
+    internal void MonitorPower(bool enabled)
     {
-        var power = await Task.Run(main.ReadPower, _lifetime.Token);
-        Motion = !main.MotionEnabled ? "prefs.still"
-            : power is false ? "prefs.saver" : power is true ? "prefs.mains" : "prefs.unknown";
-    }, "prefs.unknown");
+        if (enabled == _monitorPower)
+        {
+            return;
+        }
+        _monitorPower = enabled;
+        if (enabled)
+        {
+            main.MenuChanged += UpdatePowerSampling;
+            main.PowerObserved += UpdatePowerSampling;
+            UpdatePowerSampling();
+        }
+        else
+        {
+            main.MenuChanged -= UpdatePowerSampling;
+            main.PowerObserved -= UpdatePowerSampling;
+            StopPowerPoll();
+            OnMains = null;
+        }
+    }
+
+    private void UpdatePowerSampling()
+    {
+        if (!_monitorPower)
+        {
+            return;
+        }
+        var (observed, onMains) = main.SessionPower;
+        if (observed)
+        {
+            StopPowerPoll();
+            PublishPower(onMains);
+        }
+        else if (_powerTimer?.IsEnabled != true)
+        {
+            if (_powerTimer is null)
+            {
+                _powerTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = PowerInterval };
+                _powerTimer.Tick += PollPower;
+            }
+            _powerTimer.Start();
+            PollPower(null, EventArgs.Empty);
+        }
+    }
+
+    private void StopPowerPoll()
+    {
+        if (_powerTimer?.IsEnabled == true)
+        {
+            _powerTimer.Stop();
+            // A pre-session read may complete after a session publishes a newer result.
+            _powerRevision++;
+        }
+    }
+
+    private async void PollPower(object? sender, EventArgs args)
+    {
+        // A timed-out OS call retains its slot until the worker returns.
+        if (_powerTimer?.IsEnabled != true || _powerRead is { IsCompleted: false })
+        {
+            return;
+        }
+        var revision = _powerRevision;
+        var token = _lifetime.Token;
+        var read = _powerRead = Task.Run(ReadPower, token);
+        bool? result = null;
+        try
+        {
+            result = await read.WaitAsync(PowerInterval, token);
+        }
+        catch (TimeoutException) { }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return;
+        }
+        if (revision == _powerRevision && read == _powerRead)
+        {
+            PublishPower(result);
+        }
+    }
+
+    private bool? ReadPower()
+    {
+        try
+        {
+            return main.ReadPower();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write($"Desktop power status unavailable ({ex.GetType().Name}).");
+            return null;
+        }
+    }
+
+    private void PublishPower(bool? value)
+    {
+        if (value != OnMains)
+        {
+            OnMains = value;
+            PowerChanged?.Invoke();
+        }
+    }
 
     internal Task CheckAsync() => ExecuteAsync(async () =>
     {
@@ -197,15 +446,30 @@ internal sealed class DesktopPreferences(MainViewModel main, MacKeepAwakeService
     {
         Busy = true;
         Error = null;
+        bool shortcutOperation = error == "prefs.keysError";
+        if (shortcutOperation)
+        {
+            ShortcutError = null;
+            ShortcutErrorDetail = null;
+            _shortcutConflict = null;
+        }
         Changed?.Invoke();
         try
         {
             await action();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception)
+        catch (Exception ex)
         {
-            Error = error;
+            if (shortcutOperation)
+            {
+                ShortcutError = error;
+                ShortcutErrorDetail = ex.GetType().Name;
+            }
+            else
+            {
+                Error = error;
+            }
         }
         finally
         {
@@ -216,8 +480,10 @@ internal sealed class DesktopPreferences(MainViewModel main, MacKeepAwakeService
 
     public async ValueTask DisposeAsync()
     {
+        MonitorPower(false);
         await _lifetime.CancelAsync();
         await _operation;
+        _shortcutFeedbackTimeout?.Dispose();
         Unregister();
         _lifetime.Dispose();
     }

@@ -5,7 +5,7 @@ namespace AmphetamineNet.Views;
 /// <summary>Artwork shared by the panel and the appearance picker. The caller owns its clock.</summary>
 internal sealed partial class Landscape : Canvas
 {
-    private const double AmbientPeriod = 36;
+    internal const double AmbientPeriod = 36;
     private string? _theme;
     private double? _progress;
     private double _phase;

@@ -40,7 +40,11 @@ public sealed class MacKeepAwakeService : IKeepAwakeProvider, IAwakeStatusSource
     public Action? PrepareForAdminPrompt { get; set; }
     public Action? FinishAdminPrompt { get; set; }
 
-    public AppliedAwakeOptions Apply(AwakeOptions options, CancellationToken cancellationToken)
+    public AppliedAwakeOptions Apply(AwakeOptions options, CancellationToken cancellationToken) =>
+        Apply(options, cancellationToken, allowAuthorization: true, retryClosedLid: true);
+
+    internal AppliedAwakeOptions Apply(AwakeOptions options, CancellationToken cancellationToken,
+        bool allowAuthorization, bool retryClosedLid)
     {
         if (!SupportsClosedLid)
         {
@@ -69,7 +73,11 @@ public sealed class MacKeepAwakeService : IKeepAwakeProvider, IAwakeStatusSource
             var closedLid = false;
             if (options.AllowClosedLid)
             {
-                closedLid = TryApplyClosedLid(cancellationToken);
+                // The heartbeat owns the live lid request. A display-only update must not
+                // turn a transient sleep-state read into a teardown of that request.
+                closedLid = !retryClosedLid && _heartbeat is not null
+                    ? !IsProtectionLost
+                    : TryApplyClosedLid(allowAuthorization, cancellationToken);
             }
             else
             {
@@ -230,7 +238,7 @@ public sealed class MacKeepAwakeService : IKeepAwakeProvider, IAwakeStatusSource
         ThrowReleaseFailures(failures);
     }
 
-    private bool TryApplyClosedLid(CancellationToken cancellationToken)
+    private bool TryApplyClosedLid(bool allowAuthorization, CancellationToken cancellationToken)
     {
         if (_restoreSleepSetting)
         {
@@ -253,7 +261,7 @@ public sealed class MacKeepAwakeService : IKeepAwakeProvider, IAwakeStatusSource
             }
 
             if (!state.SleepEnabled || !_power.EnsurePowerProtect(
-                    PrepareForAdminPrompt, FinishAdminPrompt, cancellationToken))
+                    allowAuthorization, PrepareForAdminPrompt, FinishAdminPrompt, cancellationToken))
             {
                 ReleaseClosedLid();
                 return false;

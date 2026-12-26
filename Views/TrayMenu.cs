@@ -139,19 +139,34 @@ internal sealed class TrayMenu : IDisposable
 
     private void RefreshTime()
     {
+        // A shorter display timer and the user's own timer can both change under an indefinite job.
+        if (_main.HasAgentJobs)
+        {
+            RefreshDetails();
+        }
+        RefreshStatus();
+    }
+
+    private void RefreshStatus()
+    {
         var header = _tray.SessionHeader;
         _status.Header = header;
         _icon.ToolTipText = TrayViewModel.FormatToolTip(header, _detail.Header, _notice.Header);
     }
 
-    private void Refresh()
+    private void RefreshDetails()
     {
         _detail.Header = _tray.Detail ?? "";
         _detail.IsVisible = !string.IsNullOrEmpty(_detail.Header);
         var notice = _tray.Notice;
         _notice.Header = notice ?? "";
         _notice.IsVisible = !string.IsNullOrEmpty(notice);
-        RefreshTime();
+    }
+
+    private void Refresh()
+    {
+        RefreshDetails();
+        RefreshStatus();
         _toggle.Header = _tray.ToggleSessionHeader;
         _toggle.IsVisible = !_main.IsBusy && !_main.NeedsRecovery;
         _panel.Header = Localization.T("menu.panel");

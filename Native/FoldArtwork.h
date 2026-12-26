@@ -127,18 +127,26 @@ typedef struct {
 
 static FoldProjection projectFold(Look s)
 {
-    const double height = 16.7, depth = 9.5;
+    const double height = 17.1, depth = 7.6;
     double angle = (M_PI_2 + asin(depth / height)) * s.lid + .2 * sin(M_PI * s.lid);
     double elevation = .5 - .5 * cos(M_PI * s.lid);
-    double hinge = lerp(17.2, 6, elevation);
+    // Let the hinge rise late in the turn so the keyboard is visible before
+    // the cover settles against the base.
+    double hinge = lerp(17.5, 8.9, elevation * elevation);
     double extent = height * cos(angle);
     // Keep the metal edge visible at the point where the glass is edge-on.
     double thickness = 1.58 * sin(M_PI * s.lid);
     double projected = hypot(extent, thickness);
-    double width = lerp(s.wide ? 34 : 24, s.wide ? 37 : 28, sin(M_PI_2 * s.lid));
+    double width = lerp(s.wide ? 34 : 26.5, s.wide ? 37 : 28, sin(M_PI_2 * s.lid));
     NSRect plane =
         NSMakeRect((FoldSize(s).width - width) * .5, hinge - .5 * (extent + projected), width, projected);
-    return (FoldProjection){plane, hinge, lerp(17.2, 15.5, s.lid), extent < 0};
+    double front = 17.5 - ease((s.lid - .76) / .24);
+    return (FoldProjection){plane, hinge, front, extent < 0};
+}
+
+static double foldSymbolHeight(double lid)
+{
+    return lerp(14.08, 7.6, ease((lid - .4) / .55));
 }
 
 static NSRect glassFrame(Look s)
@@ -231,9 +239,10 @@ static void bezel(Look s, NSBezierPath *outside, NSBezierPath *inside, unsigned 
     [band appendBezierPath:inside];
     band.windingRule = NSWindingRuleEvenOdd;
     if (s.theme == Glass && !s.opaqueGlass && hasSurface(s)) {
-        unsigned a = s.dark ? 0xffffff : 0x0d1526;
-        unsigned b = s.dark ? 0x8eabc9 : 0x637b99;
-        unsigned c = s.dark ? 0xf9fcff : 0x20324b;
+        double metal = .65 * s.lid;
+        unsigned a = mix(s.dark ? 0xffffff : 0x0d1526, border, metal);
+        unsigned b = mix(s.dark ? 0x8eabc9 : 0x637b99, border, metal);
+        unsigned c = mix(s.dark ? 0xf9fcff : 0x20324b, border, metal);
         double phase = sin(s.phase * M_PI * 2.);
         shade(band, 29 + 21 * phase, color(a), color(b), color(c));
         [NSGraphicsContext saveGraphicsState];
@@ -246,7 +255,7 @@ static void bezel(Look s, NSBezierPath *outside, NSBezierPath *inside, unsigned 
         fill(band, border);
     } else {
         unsigned edge = tint(s.theme, s.dark);
-        shade(band, 24, color(border), color(mix(border, edge, .57)), color(border));
+        shade(band, 24, color(border), color(mix(border, edge, .55 - .4 * s.display)), color(border));
     }
 }
 
@@ -643,8 +652,8 @@ static void symbol(Look s, double x, double y, double h, unsigned ink, unsigned 
 static void finishRim(Look s, NSRect body, unsigned ink, unsigned paper)
 {
     double x = NSMidX(body), half = s.wide ? 19 : 14.25;
-    double top = 17.5 - s.lid;
-    double bottom = 19.65 - .9 * s.lid;
+    double top = 17.5;
+    double bottom = 19.65;
     NSBezierPath *base = path();
     [base moveToPoint:PT(x - half, top)];
     [base lineToPoint:PT(x + half, top)];
@@ -656,12 +665,15 @@ static void finishRim(Look s, NSRect body, unsigned ink, unsigned paper)
          controlPoint1:PT(x - half + 1.08, bottom)
          controlPoint2:PT(x - half, top + 1.39)];
     [base closePath];
-    fill(base, ink);
+    // With the lid down, its front edge shares the screen's light without
+    // drawing any glow above the cover. The timer still uses the entire base.
+    unsigned baseInk = mix(ink, paper, .37 * s.lid * (1 - s.display));
+    fill(base, baseInk);
     fill(box(x - 2.65, top, 5.3, 1.06, .53), paper);
     if (s.state == Timed && s.fraction < 1) {
         [NSGraphicsContext saveGraphicsState];
         [base addClip];
-        fill(box(x + half * (2 * s.fraction - 1), top, 2 * half * (1 - s.fraction), 3, 0), mix(ink, paper, .51));
+        fill(box(x + half * (2 * s.fraction - 1), top, 2 * half * (1 - s.fraction), 3, 0), mix(baseInk, paper, .51));
         [NSGraphicsContext restoreGraphicsState];
     }
     if (s.mains && hasSurface(s)) {
@@ -1413,23 +1425,48 @@ static void keyDeck(Look s, FoldProjection fold, unsigned ink, unsigned paper, u
         double cell = (half - 2.4) * .25;
         for (int row = 0; row < 2; row++) {
             for (int i = -4; i < 4; i++) {
-                [keys appendBezierPath:box(x + i * cell + .28, hinge + (.14 + row * .25) * h, cell - .56, .17 * h,
+                [keys appendBezierPath:box(x + i * cell + .28, hinge + (.19 + row * .29) * h, cell - .56, .17 * h,
                                            .25)];
             }
         }
-        [alphaColor(mix(paper, edge, .13), ease((h - 1.9) * .5)) setFill];
+        [alphaColor(mix(paper, edge, .04), ease((h - 1.9) * .5)) setFill];
         [keys fill];
-        fill(box(x - 3.8, hinge + .69 * h, 7.6, .24 * h, .52), mix(deckColor, paper, .42));
+        fill(box(x - 3.8, hinge + .75 * h, 7.6, .19 * h, .52), mix(deckColor, paper, .42));
     }
     [NSGraphicsContext restoreGraphicsState];
 }
 
-static void coverFinish(Look s, double w, double h, unsigned face, unsigned ink, unsigned edge)
+static NSBezierPath *lidPlane(NSRect frame, double radius, double taper)
+{
+    if (taper == 0) {
+        return [NSBezierPath bezierPathWithRoundedRect:frame xRadius:radius yRadius:radius];
+    }
+    NSPoint rearLeft = PT(NSMinX(frame) + taper, NSMinY(frame));
+    NSPoint rearRight = PT(NSMaxX(frame) - taper, NSMinY(frame));
+    NSPoint frontLeft = PT(NSMinX(frame), NSMaxY(frame));
+    NSPoint frontRight = PT(NSMaxX(frame), NSMaxY(frame));
+    radius = MIN(radius, NSHeight(frame) / 2);
+    NSBezierPath *plane = path();
+    [plane moveToPoint:PT(NSMidX(frame), NSMinY(frame))];
+    [plane appendBezierPathWithArcFromPoint:rearRight toPoint:frontRight radius:radius];
+    [plane appendBezierPathWithArcFromPoint:frontRight toPoint:frontLeft radius:radius];
+    [plane appendBezierPathWithArcFromPoint:frontLeft toPoint:rearLeft radius:radius];
+    [plane appendBezierPathWithArcFromPoint:rearLeft toPoint:rearRight radius:radius];
+    [plane closePath];
+    return plane;
+}
+
+static void coverFinish(Look s, double w, double h, unsigned face, unsigned edge, unsigned emission)
 {
     double sweep = .5 - .5 * cos(2 * M_PI * s.phase);
     unsigned metal = mix(face, tint(s.theme, s.dark), .19);
-    double alpha = s.theme == Glass && !s.opaqueGlass ? .26 : s.wide ? .94 : .55;
-    shade(box(0, 0, w, h, 0), 17, alphaColor(metal, alpha), alphaColor(face, alpha), alphaColor(metal, alpha));
+    // The compact scene is painted under the metal, so keep its motifs visible.
+    double alpha = s.wide ? .94 : .48 + .08 * s.display;
+    if (s.theme == Glass && !s.opaqueGlass) {
+        alpha = .48 + .35 * s.display;
+    }
+    unsigned rear = mix(metal, emission, .22 * s.display);
+    shade(box(0, 0, w, h, 0), 100, alphaColor(rear, alpha), alphaColor(face, alpha), alphaColor(metal, alpha));
     NSBezierPath *reflection = path();
     double tilt = 1 - s.lid;
     double shine = w * (.12 + .76 * sweep - .94 * tilt);
@@ -1440,9 +1477,10 @@ static void coverFinish(Look s, double w, double h, unsigned face, unsigned ink,
     [reflection closePath];
     shade(reflection, 25, alphaColor(0xffffff, .01), alphaColor(0xffffff, .13), alphaColor(0xffffff, .025));
     radiance(shine, -.18 * h, w * .28, edge, .32 + .13 * s.hover);
-    // The front lip catches light on both sides of the thumb recess.
-    double y = h - .52;
-    double notch = MIN(1, h * .11);
+    // Let the light ride the leading edge of the lid. The dark seam below it
+    // still belongs to the laptop silhouette in both lighting states.
+    double y = h - .66;
+    double notch = MIN(.7, h * .11);
     NSBezierPath *lip = path();
     [lip moveToPoint:PT(0, y)];
     [lip lineToPoint:PT(w * .5 - 4.1, y)];
@@ -1454,8 +1492,8 @@ static void coverFinish(Look s, double w, double h, unsigned face, unsigned ink,
         controlPoint1:PT(w * .5 + 3.37, y + notch)
         controlPoint2:PT(w * .5 + 3.2, y)];
     [lip lineToPoint:PT(w, y)];
-    stroke(lip, 1.04, mix(edge, s.dark ? 0x263346 : 0xe9f1ff, .56));
-    stroke(lip, .85, ink);
+    unsigned metalLip = mix(edge, s.dark ? 0x263346 : 0xe9f1ff, .56);
+    stroke(lip, 1.04 + .36 * s.display, mix(metalLip, emission, s.display));
 }
 
 static void DrawFoldArtwork(Look s)
@@ -1471,6 +1509,9 @@ static void DrawFoldArtwork(Look s)
     unsigned paper = s.dark ? 0x0d1520 : 0xffffff;
     unsigned ink = s.dark ? 0xfbfcff : 0x0d131e;
     unsigned edge = mix(ink, accent, .32 + s.hover * .32);
+    unsigned emission = mix(ink, accent, s.dark ? .15 : .34);
+    unsigned bezelColor = mix(mix(edge, accent, .43), mix(edge, paper, .46), s.lid);
+    unsigned rim = mix(bezelColor, emission, lit);
     unsigned idle = mix(mix(paper, ink, .68), accent, .26 + .38 * s.hover);
     unsigned empty = mix(paper, tint(s.theme, !s.dark), s.theme == Sunset || s.theme == Dawn ? .035 : .10);
     unsigned full = mix(ink, accent, (s.theme == Sunset || s.theme == Dawn ? .30 : .46) - .14 * s.hover);
@@ -1478,12 +1519,11 @@ static void DrawFoldArtwork(Look s)
         empty = paper;
         full = mix(ink, accent, .2);
     }
-    // Increase contrast as the lid folds. Light changes the entire visible
-    // surface at once, so the two transitions can run in either order.
-    if (s.lid > 0) {
-        empty = mix(empty, paper, .52 * s.lid);
-        full = mix(full, ink, .6 * s.lid);
-    }
+    // Unlit metal has a visible tint even against a neutral menu bar. Light
+    // changes the whole surface continuously, including the closed cover.
+    unsigned metal = mix(paper, accent, s.dark ? .21 : .27);
+    empty = mix(empty, metal, s.lid);
+    full = mix(full, emission, .26 + .56 * s.lid);
     unsigned face = on ? mix(empty, full, lit) : paper;
     // Let the keyline brighten ahead of the symbol. Their contrast will
     // reverse smoothly without losing both against the same midtone.
@@ -1501,14 +1541,11 @@ static void DrawFoldArtwork(Look s)
     keyDeck(s, fold, ink, paper, edge);
     double amount = ease((s.lid - .18) / .64);
     NSRect insideFrame =
-        NSInsetRect(body, lerp(1.42, .42, amount), MIN(lerp(1.31, .32, amount), NSHeight(body) * .38));
-    CGFloat radius = lerp(3.34, 1.66, amount);
-    NSBezierPath *outer = [NSBezierPath bezierPathWithRoundedRect:body xRadius:radius yRadius:radius];
-    CGFloat innerRadius = lerp(1.99, 1.12, amount);
-    NSBezierPath *inside = [NSBezierPath bezierPathWithRoundedRect:insideFrame
-                                                           xRadius:innerRadius
-                                                           yRadius:innerRadius];
-    bezel(s, outer, inside, on ? edge : idle);
+        NSInsetRect(body, lerp(1.42, .62, amount), MIN(lerp(1.31, .46, amount), NSHeight(body) * .38));
+    double taper = (s.wide ? 2.45 : 1.8) * ease((s.lid - .7) / .3);
+    NSBezierPath *outer = lidPlane(body, lerp(2.9, 1.13, amount), taper);
+    NSBezierPath *inside = lidPlane(insideFrame, lerp(1.85, .72, amount), taper);
+    bezel(s, outer, inside, on ? rim : idle);
     if (s.theme != Glass || s.opaqueGlass || !on) {
         fill(inside, face);
     }
@@ -1532,7 +1569,7 @@ static void DrawFoldArtwork(Look s)
         NSRectFillUsingOperation(NSMakeRect(0, 0, w, h), NSCompositingOperationSourceOver);
     }
     if (fold.cover) {
-        coverFinish(s, w, h, face, ink, edge);
+        coverFinish(s, w, h, face, edge, emission);
     }
     // The reflection stays inside the face, including in the opaque fallback.
     double lightX = w * (.5 - .39 * cos(s.phase * M_PI * 2));
@@ -1549,8 +1586,9 @@ static void DrawFoldArtwork(Look s)
     BOOL warning = on && s.warning;
     // Lift just the mark on hover. The frame, countdown and hit area stay fixed.
     double lift = s.hover * (.89 - .57 * s.lid);
-    // Project the symbol with the panel. At the hinge only the edge is visible.
-    double reference = fold.cover ? 8.7 : 14.08;
+    // The projected width changes continuously through the edge-on pose.
+    // Switching sizes on fold.cover would halve the clock in one frame.
+    double reference = foldSymbolHeight(s.lid);
     double scale = MIN(1, h / (reference * .79));
     CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
     CGContextTranslateCTM(ctx, 0, h * .5);
@@ -1561,7 +1599,8 @@ static void DrawFoldArtwork(Look s)
         // Anchor the warning to the full silhouette, including the keyboard.
         // Clipping it to the rotating plane would erase it at the hinge.
         CGFloat x = NSMaxX(insideFrame) - 2.8, y = .5 * (NSMinY(body) + fold.front);
-        CGFloat size = MIN(1, (fold.front - NSMinY(body) - .35) / 8.6);
+        CGFloat height = MAX(6.4, fold.front - NSMinY(body) - .35);
+        CGFloat size = MIN(1, height / 8.6);
         fill(box(x - 2.12, y - 4.3 * size, 4.24, 8.6 * size, 1.7), 0xffab54);
         line(x, y - 2.7 * size, x, y + .31 * size, 1.48, 0x281e17);
         dot(x, y + 2.42 * size, .84, 0x281e17);

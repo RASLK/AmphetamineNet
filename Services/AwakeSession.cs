@@ -40,6 +40,10 @@ internal sealed class AwakeSession : IDisposable
         _provider = provider;
         _clock = clock;
         _post = post;
+        if (provider is ILiveAwakeOptions live)
+        {
+            live.AppliedChanged += OnAppliedChanged;
+        }
         if (provider is IAwakeStatusSource source)
         {
             source.ProtectionLost += OnProtectionLost;
@@ -52,12 +56,15 @@ internal sealed class AwakeSession : IDisposable
 
     public event Action? Changed;
     public event Action? TimeChanged;
+    internal event Action? PowerObserved;
     public SessionPhase Phase { get; private set; }
     public bool SupportsClosedLid => _provider.SupportsClosedLid;
     public bool IsActive => Phase is SessionPhase.Active or SessionPhase.Updating;
     public bool Paused => Phase == SessionPhase.Paused;
     internal bool ProcessEnded { get; private set; }
     public bool AwaitingPowerStatus => Paused && _checks is { OnMains: null };
+    internal bool ObservesPower => !IsClosing && _checks?.Power is not null;
+    internal (long Timestamp, bool? OnMains)? PowerSample => ObservesPower ? _checks?.PowerSample : null;
     public bool CanExtend => !IsClosing && Phase == SessionPhase.Active &&
         _durationEndsAt.HasValue && Remaining > TimeSpan.Zero;
     public bool Busy => Phase is SessionPhase.Starting or SessionPhase.Updating or SessionPhase.Stopping;
@@ -69,7 +76,11 @@ internal sealed class AwakeSession : IDisposable
     public bool Partial => IsActive && (Lost || Options.AllowClosedLid != Applied.ClosedLid ||
                                        Options.PreventDisplaySleep != Applied.DisplayAwake);
     public AwakeOptions Options { get; private set; }
-    public AppliedAwakeOptions Applied { get; private set; }
+    public AppliedAwakeOptions Applied
+    {
+        get => Phase == SessionPhase.Active && _provider is ILiveAwakeOptions live ? live.CurrentApplied : field;
+        private set;
+    }
     public DateTimeOffset? EndsAt => _deadline ?? _durationEndsAt;
     public TimeSpan? Remaining
     {
@@ -87,9 +98,9 @@ internal sealed class AwakeSession : IDisposable
         StartConditionalAsync(options, duration, null, null, null);
 
     internal Task StartConditionalAsync(AwakeOptions options, TimeSpan? duration,
-        DateTimeOffset? deadline, Func<bool>? processAlive, Func<bool?>? onMains)
+        DateTimeOffset? deadline, Func<bool>? processAlive, Func<bool?>? onMains, bool replace = false)
     {
-        if (IsClosing || Busy || Paused || Phase == SessionPhase.Recovery || duration <= TimeSpan.Zero ||
+        if (IsClosing || Busy || (Paused && !replace) || Phase == SessionPhase.Recovery || duration <= TimeSpan.Zero ||
             (duration.HasValue && (deadline.HasValue || processAlive is not null)) ||
             (deadline.HasValue && processAlive is not null))
         {
@@ -118,6 +129,30 @@ internal sealed class AwakeSession : IDisposable
         }
 
         return RunOperation(() => ApplyAsync(options, updating: true));
+    }
+
+    /// <summary>Replace this job's power condition without resetting its clock or process identity.</summary>
+    internal Task UpdateConditionsAsync(AwakeOptions options, Func<bool?>? onMains)
+    {
+        if (IsClosing || Phase is not (SessionPhase.Active or SessionPhase.Paused))
+        {
+            return Task.CompletedTask;
+        }
+        var process = _checks?.ProcessAlive;
+        if (_checks is not null)
+        {
+            _checks.Retired = true;
+        }
+        _checks = process is null && onMains is null ? null : new ConditionChecks(process, onMains);
+        _pauseRequested = false;
+        if (_checks is null && !EndsAt.HasValue)
+        {
+            _generation++;
+            _timer?.Dispose();
+            _timer = null;
+        }
+        EnsureTimer();
+        return RunOperation(() => ApplyAsync(options, updating: IsActive));
     }
 
     private async Task ApplyAsync(AwakeOptions options, bool updating, bool allowReapply = false)
@@ -332,6 +367,17 @@ internal sealed class AwakeSession : IDisposable
         }
     }
 
+    private void OnAppliedChanged(object? sender, EventArgs e)
+    {
+        _post(() =>
+        {
+            if (!IsClosing && Phase == SessionPhase.Active)
+            {
+                Changed?.Invoke();
+            }
+        });
+    }
+
     private void OnProtectionLost(object? sender, EventArgs e)
     {
         _post(() =>
@@ -417,11 +463,12 @@ internal sealed class AwakeSession : IDisposable
     private async Task PollAsync(long generation)
     {
         _pollingTick = generation;
+        var checks = _checks;
         var previousPower = _checks?.OnMains;
         try
         {
             await RefreshConditionsAsync();
-            if (generation != _generation || IsClosing)
+            if (generation != _generation || IsClosing || checks != _checks)
             {
                 return;
             }
@@ -483,11 +530,13 @@ internal sealed class AwakeSession : IDisposable
         void OnPowerRead(bool? onMains)
         {
             checks.OnMains = onMains;
+            checks.PowerSample = (Stopwatch.GetTimestamp(), onMains);
             if (onMains != true && (IsActive || Phase == SessionPhase.Starting))
             {
                 _pauseRequested = true;
                 FreezeDuration();
             }
+            PowerObserved?.Invoke();
         }
     }
 
@@ -515,6 +564,7 @@ internal sealed class AwakeSession : IDisposable
         public Func<bool?>? Power => onMains;
         public bool Alive { get; set; } = true;
         public bool? OnMains { get; set; } = true;
+        public (long Timestamp, bool? OnMains)? PowerSample { get; set; }
         public bool Retired { get; set; }
         public long SampleVersion { get; private set; }
 
@@ -652,6 +702,10 @@ internal sealed class AwakeSession : IDisposable
         }
         ResetSession();
         _provider.Dispose();
+        if (_provider is ILiveAwakeOptions live)
+        {
+            live.AppliedChanged -= OnAppliedChanged;
+        }
         if (_provider is IAwakeResumeSource resume)
         {
             resume.Resumed -= OnResumed;

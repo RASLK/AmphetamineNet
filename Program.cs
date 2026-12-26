@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using AmphetamineNet.Services;
 using Avalonia;
 
 namespace AmphetamineNet;
@@ -11,6 +12,21 @@ sealed class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (args is ["--mcp"])
+        {
+            // Stdio belongs to the MCP client. Do not initialize AppKit, the instance mutex or a second provider.
+            try
+            {
+                McpPipe.RunBridgeAsync(Console.OpenStandardInput(), Console.OpenStandardOutput(),
+                    CancellationToken.None).GetAwaiter().GetResult();
+            }
+            catch (IOException)
+            {
+                // The host closed its reader. Desktop jobs keep their own lifetimes.
+            }
+            return;
+        }
+
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
             Log($"Unhandled: {e.ExceptionObject}");
 

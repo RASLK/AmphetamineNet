@@ -1,0 +1,42 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="AmphetamineNet.Views.AgentJobsPanel" x:ClassModifier="internal">
+    <Border Background="{DynamicResource PanelSecondary}" CornerRadius="13">
+        <StackPanel>
+            <Button x:Name="ShowJobs" Classes="panel quiet" HorizontalContentAlignment="Stretch">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="9">
+                    <Path Classes="icon" Width="18" Height="18" Stroke="{DynamicResource PanelAccent}"
+                          Data="M1 5 L9 1 17 5 9 9 Z M1 9 L9 13 17 9 M1 13 L9 17 17 13" />
+                    <TextBlock x:Name="Summary" Grid.Column="1" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
+                    <TextBlock x:Name="SummaryTime" Grid.Column="2" FontFeatures="tnum" FontWeight="SemiBold"
+                               IsVisible="False" VerticalAlignment="Center" FlowDirection="LeftToRight" />
+                    <Path x:Name="Disclosure" Classes="icon" Grid.Column="3" Width="11" Height="6"
+                          Data="M1 1 L6 6 L11 1" />
+                </Grid>
+            </Button>
+            <StackPanel x:Name="Details" IsVisible="False" Margin="12,0,12,10" Spacing="6">
+                <TextBlock x:Name="QuitHint" TextWrapping="Wrap" FontSize="13" IsVisible="False"
+                           AutomationProperties.LiveSetting="Assertive" />
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                    <Button x:Name="Previous" Classes="panel quiet theme-page">
+                        <Path Classes="icon" Width="8" Height="12" Data="M7 1 L2 6 L7 11" />
+                    </Button>
+                    <TextBlock x:Name="JobName" Grid.Column="1" TextWrapping="Wrap" TextAlignment="Center"
+                               Margin="4,0" VerticalAlignment="Center" FontWeight="SemiBold" />
+                    <Button x:Name="Next" Grid.Column="2" Classes="panel quiet theme-page">
+                        <Path Classes="icon" Width="8" Height="12" Data="M2 1 L7 6 L2 11" />
+                    </Button>
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="7">
+                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                        <TextBlock x:Name="State" FontSize="13" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                        <TextBlock x:Name="Timing" FontSize="12" FontFeatures="tnum" TextWrapping="Wrap" Foreground="{DynamicResource PanelMuted}" />
+                    </StackPanel>
+                    <Button x:Name="Revoke" Grid.Column="1" Classes="panel" VerticalAlignment="Center" MaxWidth="135">
+                        <TextBlock x:Name="RevokeText" TextWrapping="Wrap" TextAlignment="Center" />
+                    </Button>
+                </Grid>
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</UserControl>

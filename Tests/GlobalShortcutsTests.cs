@@ -1,4 +1,5 @@
 using Avalonia.Threading;
+using AmphetamineNet.Native;
 using AmphetamineNet.Services;
 
 namespace AmphetamineNet.Tests;
@@ -23,8 +24,10 @@ public sealed class GlobalShortcutsTests
                     Dispatcher.UIThread.VerifyAccess();
                     received.Add(GlobalShortcut.Extend);
                 },
+                out var failure,
                 registration.Connect);
             Assert.NotNull(shortcuts);
+            Assert.Null(failure);
 
             await Task.Run(() =>
             {
@@ -44,14 +47,49 @@ public sealed class GlobalShortcutsTests
         {
             var registration = new FakeRegistration { FailExtend = true, MissingEntryPoint = missingEntryPoint };
             int calls = 0;
-            using var shortcuts = GlobalShortcuts.TryRegister(() => calls++, () => calls++, registration.Connect);
+            using var shortcuts = GlobalShortcuts.TryRegister(() => calls++, () => calls++, out var failure, registration.Connect);
             Dispatcher.UIThread.RunJobs();
 
             Assert.Null(shortcuts);
+            Assert.Equal(missingEntryPoint ? new(nameof(EntryPointNotFoundException)) :
+                FakeRegistration.ExtendConflict with { Shortcut = GlobalShortcut.Extend }, failure);
             Assert.Equal(new[] { GlobalShortcut.Toggle }, registration.Released);
             Assert.Equal(1, registration.Disposals);
             Assert.Equal(0, calls);
         });
+
+    [Fact]
+    public Task ConflictOnFirstRegistrationIdentifiesToggleAndSkipsExtend() =>
+        PanelTestSession.RunAsync(() =>
+        {
+            var registration = new FakeRegistration { FailToggle = true };
+            using var shortcuts = GlobalShortcuts.TryRegister(() => { }, () => { }, out var failure, registration.Connect);
+
+            Assert.Null(shortcuts);
+            Assert.True(failure?.Conflict);
+            Assert.Equal(GlobalShortcut.Toggle, failure?.Shortcut);
+            Assert.Empty(registration.Released);
+            Assert.Equal(1, registration.Disposals);
+        });
+
+    [Fact]
+    public void CarbonPressesRepeatOnlyAfterReleaseOfTheSameShortcut()
+    {
+        var received = new List<GlobalShortcut>();
+        using var mac = new GlobalShortcutsMac(received.Add);
+        mac.HandleKeyState(GlobalShortcut.Toggle, pressed: false);
+        mac.HandleKeyState(GlobalShortcut.Toggle, pressed: true);
+        mac.HandleKeyState(GlobalShortcut.Toggle, pressed: true);
+        mac.HandleKeyState(GlobalShortcut.Extend, pressed: true);
+        mac.HandleKeyState(GlobalShortcut.Extend, pressed: true);
+        mac.HandleKeyState(GlobalShortcut.Toggle, pressed: false);
+        mac.HandleKeyState(GlobalShortcut.Toggle, pressed: true);
+        mac.HandleKeyState(GlobalShortcut.Extend, pressed: true);
+        mac.HandleKeyState(GlobalShortcut.Extend, pressed: false);
+        mac.HandleKeyState(GlobalShortcut.Extend, pressed: true);
+
+        Assert.Equal(new[] { GlobalShortcut.Toggle, GlobalShortcut.Extend, GlobalShortcut.Toggle, GlobalShortcut.Extend }, received);
+    }
 
     [Fact]
     public Task DisposeReleasesBothAndCancelsQueuedActivation() =>
@@ -61,6 +99,7 @@ public sealed class GlobalShortcutsTests
             var received = new List<GlobalShortcut>();
             var shortcuts = GlobalShortcuts.TryRegister(
                 () => received.Add(GlobalShortcut.Toggle), () => received.Add(GlobalShortcut.Extend),
+                out _,
                 registration.Connect);
             Assert.NotNull(shortcuts);
 
@@ -71,6 +110,7 @@ public sealed class GlobalShortcutsTests
             var nextRegistration = new FakeRegistration();
             using var nextShortcuts = GlobalShortcuts.TryRegister(
                 () => received.Add(GlobalShortcut.Toggle), () => received.Add(GlobalShortcut.Extend),
+                out _,
                 nextRegistration.Connect);
             Assert.NotNull(nextShortcuts);
             nextRegistration.Activate(GlobalShortcut.Extend);
@@ -81,12 +121,14 @@ public sealed class GlobalShortcutsTests
             Assert.Equal(new[] { GlobalShortcut.Extend }, received);
         });
 
-    private sealed class FakeRegistration : IGlobalShortcutRegistration
+    internal sealed class FakeRegistration : IGlobalShortcutRegistration
     {
+        internal static readonly ShortcutRegistrationFailure ExtendConflict = new("RegisterEventHotKey (E)", -9878, true);
         private readonly List<GlobalShortcut> _registered = [];
         private Action<GlobalShortcut>? _activated;
 
-        public bool FailExtend { get; init; }
+        public bool FailExtend { get; set; }
+        public bool FailToggle { get; init; }
         public bool MissingEntryPoint { get; init; }
         public int Disposals { get; private set; }
         public List<GlobalShortcut> Released { get; } = [];
@@ -97,8 +139,13 @@ public sealed class GlobalShortcutsTests
             return this;
         }
 
-        public bool TryRegister(GlobalShortcut shortcut)
+        public ShortcutRegistrationFailure? Register(GlobalShortcut shortcut)
         {
+            if (shortcut == GlobalShortcut.Toggle && FailToggle)
+            {
+                return new("RegisterEventHotKey (A)", -9878, true);
+            }
+
             if (shortcut == GlobalShortcut.Extend && FailExtend)
             {
                 Activate(GlobalShortcut.Toggle);
@@ -107,11 +154,11 @@ public sealed class GlobalShortcutsTests
                     throw new EntryPointNotFoundException();
                 }
 
-                return false;
+                return ExtendConflict;
             }
 
             _registered.Add(shortcut);
-            return true;
+            return null;
         }
 
         public void Activate(GlobalShortcut shortcut) => _activated?.Invoke(shortcut);

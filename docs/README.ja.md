@@ -94,7 +94,7 @@ Windows と Linux ではソースディレクトリからこのコマンドを�
 
 ### ローカルの自己完結型ビルド
 
-プロジェクトの既定バージョンは `1.1.0` です。Mac でビルドすると、`AmphetamineNet.csproj` が指定した macOS の RID に合わせてネイティブライブラリをコンパイルします。
+プロジェクトの既定バージョンは `1.2.0` です。Mac でビルドすると、`AmphetamineNet.csproj` が指定した macOS の RID に合わせてネイティブライブラリをコンパイルします。
 
 ```bash
 dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 --self-contained true -o publish/osx-arm64
@@ -108,7 +108,7 @@ dotnet publish AmphetamineNet.csproj -c Release -r linux-x64 --self-contained tr
 ### DMG をローカルでビルド
 
 ```bash
-version=1.1.0
+version=1.2.0
 
 dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 -o publish/osx-arm64 --self-contained true \
   -p:Version="$version" -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
@@ -130,7 +130,7 @@ packaging/macos/create-app-dmg.sh \
 
 バージョンごとにリリース方法を 1 つ選びます。手動でバージョンを決める場合は GitHub 上のタグを確認し、対象のタグだけを push してください。パッチ番号を自動で更新する場合は `release` ブランチへの push を別途行います。
 
-各パッケージには `.sha256sum` ファイルが付きます。たとえば、バージョン `1.1.0` のアーカイブは `AmphetamineNet-1.1.0-win-x64.zip` と `AmphetamineNet-1.1.0-linux-x64.tar.gz` です。それぞれ自己完結型アプリのフォルダーが入っています。展開したフォルダーから、Windows では `AmphetamineNet.exe` を、Linux では `./AmphetamineNet` を起動します。
+各パッケージには `.sha256sum` ファイルが付きます。たとえば、バージョン `1.2.0` のアーカイブは `AmphetamineNet-1.2.0-win-x64.zip` と `AmphetamineNet-1.2.0-linux-x64.tar.gz` です。それぞれ自己完結型アプリのフォルダーが入っています。展開したフォルダーから、Windows では `AmphetamineNet.exe` を、Linux では `./AmphetamineNet` を起動します。
 
 **macOS に関する注意：** DMG は未署名です（Apple Developer ID なし）。初回起動時は、アプリを
 右クリック → **開く** を選び、Gatekeeper の「不明な開発元」警告を回避してください。

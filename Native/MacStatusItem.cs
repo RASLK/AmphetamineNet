@@ -152,6 +152,15 @@ internal sealed class MacStatusItem : IDisposable
             new PixelSize(width, 40), new Vector(96, 96), stride);
     }
 
+    internal void ShowFeedback(string message, bool animate)
+    {
+        Dispatcher.UIThread.VerifyAccess();
+        if (_handle != 0)
+        {
+            ShowShortcutFeedback(_handle, message, animate ? 1 : 0);
+        }
+    }
+
     internal void UpdateText(string tooltip, string timer, bool showTimer, bool animate)
     {
         Dispatcher.UIThread.VerifyAccess();
@@ -218,6 +227,10 @@ internal sealed class MacStatusItem : IDisposable
     [DllImport(Library, EntryPoint = "amphetamine_status_item_show_fold", ExactSpelling = true)]
     private static extern void ShowFold(nint item, int state, int theme, int options,
         int level, int compact, int hover, int scene, int lidPose, int lightPose, int transition);
+
+    [DllImport(Library, EntryPoint = "amphetamine_status_item_shortcut_feedback", ExactSpelling = true)]
+    private static extern void ShowShortcutFeedback(nint item,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string message, int animate);
 
     [DllImport(Library, EntryPoint = "amphetamine_status_item_set_text", ExactSpelling = true)]
     private static extern void SetText(nint item,

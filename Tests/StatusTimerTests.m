@@ -76,7 +76,7 @@ static int32_t QuickClick(void)
     return AcceptQuickClick;
 }
 
-static NSEvent *MouseUp(NSEventType type, NSEventModifierFlags modifiers)
+static NSEvent *ClickEvent(NSEventType type, NSEventModifierFlags modifiers)
 {
     return [NSEvent mouseEventWithType:type location:NSZeroPoint modifierFlags:modifiers timestamp:0
                         windowNumber:0 context:nil eventNumber:0 clickCount:1 pressure:0];
@@ -88,6 +88,10 @@ static void VerifyAnchors(AmphetamineStatusItem *host)
     Require(!IsMenuBarRect(NSMakeRect(8, 0, 98, 22), primary, 24), @"", "startup window was accepted as tray");
     Require(IsMenuBarRect(NSMakeRect(1241, 1148, 98, 25), primary, 24), @"", "settled tray window was rejected");
     NSRect secondary = NSMakeRect(-1920, 180, 1920, 1080);
+    NSRect feedback = ShortcutFeedbackFrame(NSMakeRect(-88, 1229, 80, 25), secondary, 240, 32);
+    Require(NSContainsRect(secondary, feedback) && NSMaxY(feedback) == 1223, @"", "feedback left the active screen");
+    amphetamine_status_item_shortcut_feedback((__bridge void *)host, "Manual session started", 1);
+    Require(host.feedback == nil, @"", "offscreen shortcut feedback appeared before layout");
     Require(IsMenuBarRect(NSMakeRect(-151, 1229, 98, 25), secondary, 24), @"", "offset monitor tray was rejected");
     Require(!IsMenuBarRect(NSMakeRect(-151, 1229, 98, 25), primary, 24), @"", "wrong monitor was accepted");
     int32_t x, y, width, height;
@@ -101,7 +105,7 @@ static void VerifyAnchors(AmphetamineStatusItem *host)
 static void VerifyQuickClicks(AmphetamineStatusItem *host)
 {
     NSStatusBarButton *button = host.item.button;
-    NSEvent *right = MouseUp(NSEventTypeRightMouseUp, 0);
+    NSEvent *right = ClickEvent(NSEventTypeRightMouseUp, 0);
     [host pressed:button event:right];
     Require(EarlyClicks == 2, @"", "unconfigured right click did not fall back");
 
@@ -111,14 +115,55 @@ static void VerifyQuickClicks(AmphetamineStatusItem *host)
 
     AcceptQuickClick = YES;
     [host pressed:button event:right];
-    [host pressed:button event:MouseUp(NSEventTypeLeftMouseUp, NSEventModifierFlagOption)];
-    [host pressed:button event:MouseUp(NSEventTypeLeftMouseUp, NSEventModifierFlagControl)];
+    [host pressed:button event:ClickEvent(NSEventTypeLeftMouseUp, NSEventModifierFlagOption)];
+    [host pressed:button event:ClickEvent(NSEventTypeLeftMouseUp, NSEventModifierFlagControl)];
     Require(QuickClicks == 4 && EarlyClicks == 3, @"", "quick click was lost or toggled the flyout");
 
-    [host pressed:button event:MouseUp(NSEventTypeLeftMouseUp, 0)];
-    [host pressed:button event:MouseUp(NSEventTypeLeftMouseUp, NSEventModifierFlagShift)];
+    [host pressed:button event:ClickEvent(NSEventTypeLeftMouseUp, 0)];
+    [host pressed:button event:ClickEvent(NSEventTypeLeftMouseUp, NSEventModifierFlagShift)];
     [host pressed:button event:nil];
     Require(QuickClicks == 4 && EarlyClicks == 6, @"", "ordinary or keyboard click became a quick click");
+    [host pressed:button event:ClickEvent(NSEventTypeLeftMouseDown, NSEventModifierFlagOption)];
+    Require(QuickClicks == 5 && EarlyClicks == 6, @"", "Option on the originating event was lost");
+}
+
+// Exercise the real cell's tracking loop without registering an item, displaying a
+// window, or sending input to the user's desktop. The release goes only to NSApp.
+static void VerifyTrackedClicks(void)
+{
+    [NSApplication sharedApplication];
+    NSRect frame = NSMakeRect(0, 0, StatusItemWidth, 24);
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless
+                                                    backing:NSBackingStoreBuffered defer:NO];
+    NSStatusBarButton *button = [[NSStatusBarButton alloc] initWithFrame:frame];
+    [window.contentView addSubview:button];
+    AmphetamineStatusItem *host = [AmphetamineStatusItem new];
+    host.quickClick = QuickClick;
+    AcceptQuickClick = YES;
+    [host configureClicks:button];
+
+    NSEvent *(^event)(NSEventType, NSEventModifierFlags) = ^(NSEventType type, NSEventModifierFlags flags) {
+        return [NSEvent mouseEventWithType:type location:NSMakePoint(NSMidX(frame), NSMidY(frame))
+                             modifierFlags:flags timestamp:NSProcessInfo.processInfo.systemUptime
+                              windowNumber:window.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
+    };
+    void (^click)(NSEventModifierFlags, NSEventModifierFlags) = ^(NSEventModifierFlags down, NSEventModifierFlags up) {
+        NSEvent *press = event(NSEventTypeLeftMouseDown, down);
+        [NSApp postEvent:event(NSEventTypeLeftMouseUp, up) atStart:YES];
+        [button mouseDown:press];
+    };
+    int before = QuickClicks;
+    click(NSEventModifierFlagOption, 0);
+    Require(QuickClicks == before + 1, @"", "Option released before the mouse button was lost");
+    [host pressed:button event:nil];
+    click(0, 0);
+    Require(QuickClicks == before + 1, @"", "previous Option leaked into the next click");
+    click(NSEventModifierFlagOption, NSEventModifierFlagOption);
+    Require(QuickClicks == before + 2, @"", "held Option did not trigger exactly once");
+    click(0, NSEventModifierFlagOption);
+    Require(QuickClicks == before + 3, @"", "Option pressed during click was lost");
+    click(NSEventModifierFlagControl, 0);
+    Require(QuickClicks == before + 4, @"", "Control released before the mouse button was lost");
 }
 
 static void VerifyFoldPixels(void)
@@ -131,27 +176,26 @@ static void VerifyFoldPixels(void)
     NSBitmapImageRep *shadedBitmap = (NSBitmapImageRep *)glass.representations.firstObject;
     NSBitmapImageRep *solidBitmap = (NSBitmapImageRep *)plain.representations.firstObject;
     Require(shadedBitmap.pixelsWide == 144 && shadedBitmap.pixelsHigh == 40, @"", "expected a 2× raster");
-    CGFloat lensAlpha = [shadedBitmap colorAtX:52 y:20].alphaComponent;
+    CGFloat lensAlpha = [shadedBitmap colorAtX:52 y:25].alphaComponent;
     Require(lensAlpha > .26 && lensAlpha < .98, @"", "the lid needs visible translucent artwork");
-    Require([solidBitmap colorAtX:52 y:20].alphaComponent > .99, @"", "solid fallback lacks visible artwork");
+    Require([solidBitmap colorAtX:52 y:25].alphaComponent > .99, @"", "solid fallback lacks visible artwork");
     Require([shadedBitmap colorAtX:3 y:3].alphaComponent == 0, @"", "artwork painted outside the icon");
 }
 
-// At 2x, the first six points of a folded laptop must be completely clear.
-// Check the whole cover, including the space that used to glow above it.
+// Across the central part of the silhouette, a closed laptop needs a low,
+// horizontal cover and a full-point seam, even when its surface is lit.
 static void VerifyLid(NSBitmapImageRep *image)
 {
     int center = (int)image.pixelsWide / 2;
-    int half = center == CompactArtWidth ? 25 : 34;
-    for (int x = center - half; x < center + half; x++) {
+    for (int x = center - 16; x < center + 16; x++) {
         const uint8_t *pixel = image.bitmapData + 4 * x;
         const NSInteger stride = image.bytesPerRow;
-        for (int y = 0; y < 12; ++y) {
+        for (int y = 0; y < 17; ++y) {
             Require(pixel[y * stride + 3] == 0, @"", "screen or glow above the closed cover");
         }
-        Require(pixel[13 * stride + 3] > 120 && pixel[29 * stride + 3] > 170, @"", "cover tilted or missing");
-        Require(pixel[31 * stride + 3] == 0 && pixel[32 * stride + 3] == 0, @"", "seam disappeared");
-        Require(pixel[35 * stride + 3] > 230, @"", "base missing");
+        Require(pixel[19 * stride + 3] > 160 && pixel[32 * stride + 3] > 190, @"", "cover tilted or missing");
+        Require(pixel[33 * stride + 3] == 0 && pixel[34 * stride + 3] == 0, @"", "seam disappeared");
+        Require(pixel[36 * stride + 3] > 230, @"", "base missing");
     }
 }
 
@@ -228,8 +272,9 @@ static int ChangedBlocks(NSBitmapImageRep *left, NSBitmapImageRep *right, int ba
 {
     int changed = 0;
     int center = (int)left.pixelsWide / 4;
+    int halfWidth = center == CompactArtWidth / 2 ? 14 : 16;
     for (int y = 0; y < 20; y += 4) {
-        for (int x = center - 12; x < center + 12; x += 4) {
+        for (int x = center - halfWidth; x < center + halfWidth; x += 4) {
             int difference = 0;
             for (int i = 0; i < 16; ++i) {
                 difference += GrayAtPoint(left, x + i % 4, y + i / 4, background) -
@@ -239,6 +284,27 @@ static int ChangedBlocks(NSBitmapImageRep *left, NSBitmapImageRep *right, int ba
         }
     }
     return changed;
+}
+
+// Measure the surface either side of the session symbol at actual menu size.
+// A change of halo, glyph or isolated reflection cannot light both bands.
+static void VerifyDisplaySurface(NSBitmapImageRep *unlit, NSBitmapImageRep *lit, BOOL closed, BOOL dark)
+{
+    int center = (int)lit.pixelsWide / 4;
+    int background = dark ? 43 : 222;
+    int firstRow = closed ? 11 : 2;
+    int endRow = closed ? 16 : 5;
+    for (int side = -1; side <= 1; side += 2) {
+        int contrast = 0;
+        for (int y = firstRow; y < endRow; ++y) {
+            for (int offset = 9; offset < 12; ++offset) {
+                int x = center + side * offset;
+                contrast += GrayAtPoint(lit, x, y, background) - GrayAtPoint(unlit, x, y, background);
+            }
+        }
+        Require((dark ? contrast : -contrast) >= 14 * 3 * (endRow - firstRow), @"",
+                "display request does not light both sides of the surface at 1x");
+    }
 }
 
 // A flattening screen only moves down. A closing lid turns through an
@@ -252,15 +318,19 @@ static void VerifyHinge(AmphetamineStatusItem *host)
             for (int lit = 0; lit < 2; ++lit) {
                 @autoreleasepool {
                     int highest = 40, lowest = 0, last = -1;
+                    double previousSize = foldSymbolHeight(0);
                     NSBitmapImageRep *edge = nil;
                     for (int step = 0; step <= PoseSteps; step++) {
+                        double size = foldSymbolHeight(ease((double)step / PoseSteps));
+                        Require(size <= previousSize && previousSize - size <= 1.15, @"", "symbol jumped at hinge");
+                        previousSize = size;
                         amphetamine_status_item_show_fold(handle, state, theme, lit | 2, 8, compact, 0, 0, step, -1, 0);
                         NSBitmapImageRep *image = host.preview;
                         int y = 0, x = (int)image.pixelsWide / 2;
                         while (y < 40 && image.bitmapData[y * image.bytesPerRow + x * 4 + 3] < 90) {
                             y++;
                         }
-                        Require(y < 22 && (last < 0 || abs(last - y) <= 4), @"", "lid jumped between poses");
+                        Require(y < 28 && (last < 0 || abs(last - y) <= 4), @"", "lid jumped between poses");
                         highest = MIN(highest, y);
                         if (y > lowest) {
                             edge = image;
@@ -268,16 +338,16 @@ static void VerifyHinge(AmphetamineStatusItem *host)
                         }
                         last = y;
                     }
-                    Require(highest <= 2 && last == 12 && lowest - last >= 4, @"", "lid just shrank vertically");
+                    Require(highest <= 2 && last >= 17 && last <= 18 && lowest - last >= 4, @"", "lid just shrank vertically");
                     VerifyLid(host.preview);
                     // At the turn there must be two rows of keys separated by metal.
                     // The gap is half a point tall. Sample it at native 2x.
                     int centre = (int)edge.pixelsWide / 2;
                     int first = 0, second = 0;
                     for (int x = centre - 18; x < centre + 18; ++x) {
-                        const uint8_t *gap = edge.bitmapData + 23 * edge.bytesPerRow + x * 4;
+                        const uint8_t *gap = edge.bitmapData + 28 * edge.bytesPerRow + x * 4;
                         for (int c = 0; c < 3; c++) {
-                            first += gap[c] - gap[c - 2 * edge.bytesPerRow];
+                            first += gap[c] - gap[c - edge.bytesPerRow];
                             second += gap[c] - gap[c + 2 * edge.bytesPerRow];
                         }
                     }
@@ -358,11 +428,12 @@ static void VerifyOptionContrast(Look look)
             int background = look.dark ? 43 : 222;
             Require(ChangedPoints(images[mask], images[previous], background) >= 120, @"",
                     "options indistinguishable in grayscale at 1x");
-            // At least one sixth of the central 6 x 5 grid must differ.
             Require(ChangedBlocks(images[mask], images[previous], background) >= 5, @"",
                     "only fine details distinguish the options");
         }
     }
+    VerifyDisplaySurface(images[0], images[1], NO, look.dark);
+    VerifyDisplaySurface(images[2], images[3], YES, look.dark);
 }
 
 static void VerifyHiddenCountdown(void)
@@ -428,8 +499,8 @@ static void VerifyLightTransition(AmphetamineStatusItem *host, State state, Them
             if (previous) {
                 int center = (int)image.pixelsWide / 4;
                 int background = dark ? 43 : 222;
-                for (int y = closed ? 6 : 3; y < 15; ++y) {
-                    for (int x = center - 7; x < center + 7; ++x) {
+                for (int y = closed ? 10 : 2; y < 17; ++y) {
+                    for (int x = center - 12; x < center + 12; ++x) {
                         int delta = GrayAtPoint(image, x, y, background) - GrayAtPoint(previous, x, y, background);
                         Require(abs(delta) < 100, @"", "display transition flashed or swept across the symbol");
                     }
@@ -450,8 +521,13 @@ static void VerifySceneMotion(AmphetamineStatusItem *host, int options)
                     if (!options && active(state)) {
                         BOOL dark = [host.item.button.appearance.name isEqualToString:NSAppearanceNameDarkAqua];
                         for (int i = 0; i < 8; ++i) {
-                            VerifyOptionContrast((Look){.state = state, .theme = theme, .wide = !compact, .dark = dark,
-                                                        .fraction = .5, .phase = i / 8., .hover = i % 2});
+                            Look look = {.state = state, .theme = theme, .wide = !compact, .dark = dark,
+                                         .fraction = .5, .phase = i / 8., .hover = i % 2};
+                            VerifyOptionContrast(look);
+                            if (theme == Glass) {
+                                look.opaqueGlass = YES;
+                                VerifyOptionContrast(look);
+                            }
                         }
                         VerifyLightTransition(host, state, theme, compact, dark);
                     }
@@ -622,7 +698,7 @@ static void VerifyFold(AmphetamineStatusItem *host)
     [parent addSubview:button];
     ShowFixture(host, Endless, Glass, 2, 0, -1);
     preview = amphetamine_status_item_preview_v2((__bridge void *)host, -1, &width, &stride);
-    Require(preview && width == 60 && preview[20 * stride + 4 * 30 + 3] > 100, @"", "empty glass preview");
+    Require(preview && width == 60 && preview[25 * stride + 4 * 30 + 3] > 100, @"", "empty glass preview");
     if (!GlassNeedsOpaqueFallback()) {
         Require(parent.subviews.count == 2 && !button.subviews.count &&
                     [parent.subviews.firstObject isKindOfClass:StatusGlassBacking.class],
@@ -715,6 +791,7 @@ int main(void)
         ShowFixture(host, Timed, Forest, 3, 0, 0);
         Require(NSEqualRects(idle, SetTimer(host, @"", NO)), @"", "hidden countdown did not use the full scene");
         VerifyLandscape(host.preview);
+        VerifyTrackedClicks();
         puts("PASS timer title pixels and layout, hosted artwork and fallback, hinge, panorama, 18 themes and cache, one-second motion and loop continuity, hover, lid and 1x option contrast, Fold cache and glass, contrast notifications, quick clicks, "
              "startup and multi-screen anchors");
     }

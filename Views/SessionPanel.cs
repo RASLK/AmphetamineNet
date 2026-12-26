@@ -133,6 +133,11 @@ internal sealed partial class SessionPanel : Window
 
     protected override void OnOpened(EventArgs e)
     {
+        AttachShortcutFeedback();
+        if (_main.Agents is { } agents)
+        {
+            agents.TimeChanged += RefreshAgentCountdown;
+        }
         _main.MenuChanged += RefreshState;
         _main.CountdownChanged += RefreshCountdown;
         _main.AppearanceChanged += ApplyAppearance;
@@ -161,6 +166,11 @@ internal sealed partial class SessionPanel : Window
 
     private void DetachPanel()
     {
+        DetachShortcutFeedback();
+        if (_main.Agents is { } agents)
+        {
+            agents.TimeChanged -= RefreshAgentCountdown;
+        }
         ClosePreferences();
         _main.MenuChanged -= RefreshState;
         _main.CountdownChanged -= RefreshCountdown;
@@ -220,6 +230,11 @@ internal sealed partial class SessionPanel : Window
             ShowAppearance(false);
             e.Handled = true;
         }
+        else if (AgentHost is { IsVisible: true, Content: AgentJobsPanel { Expanded: true } jobs })
+        {
+            jobs.Collapse();
+            e.Handled = true;
+        }
         else if (_compact)
         {
             e.Handled = true;
@@ -254,6 +269,7 @@ internal sealed partial class SessionPanel : Window
 
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
+        RefreshShortcutFeedback();
         RefreshLanguage();
         StartTransition(PanelBody);
     }
@@ -332,31 +348,43 @@ internal sealed partial class SessionPanel : Window
 
     private void RefreshLayout()
     {
+        var shared = _main.HasAgentJobs;
         var canPin = _main.IsSessionActive && !_main.IsPartial && !_main.IsBusy;
         var appearance = AppearancePage.IsVisible || PreferencesHost.IsVisible;
         // A successful tray toggle goes through Updating. Retain the requested
         // layout while waiting, but let any system authorization sheet come first.
         _compact &= _main.IsSessionActive && !_main.IsPartial;
-        Compact.IsVisible = canPin && !_compact && !appearance;
+        RefreshAgentJobs(appearance);
+        var reviewingJobs = AgentHost is { IsVisible: true, Content: AgentJobsPanel { Expanded: true } };
+        Compact.IsVisible = canPin && !_compact && !appearance && !reviewingJobs;
         Expand.IsVisible = _compact;
         Topmost = (_compact || IsFlyout) && !_main.IsBusy;
         Width = Math.Min(MaxWidth, (_compact ? 320 : 408) + (IsFlyout ? 2 * FrameInset : 0));
-        HeaderArt.Height = appearance ? 108 : 148;
+        // Shared sessions need a disclosure row and an owner label. Reserve that space
+        // in the illustration and gaps, keeping the hit targets at least 44 DIP high.
+        var dense = shared && !appearance && !_compact;
+        HeaderArt.Height = appearance ? 108 : dense ? 126 : 148;
         HeaderArt.IsVisible = !_compact;
         Header.MinHeight = _compact ? 0 : HeaderArt.Height;
         // A confirmed power option can make the deadline summary wrap to a second line.
-        var reserveDeadlineDetail = !_compact && !appearance && _main.IsTimedSession;
+        var reserveDeadlineDetail = !_compact && !appearance && !shared && _main.IsTimedSession;
         SessionDetail.MinHeight = reserveDeadlineDetail ? 32 : 0;
         HeaderText.Margin = _compact ? new Thickness(16, 11, 54, 11)
             : appearance ? new Thickness(22, 9, 108, 14)
+            : dense ? new Thickness(22, 6, 112, 16)
             : reserveDeadlineDetail ? new Thickness(22, 7, 136, 9)
             : new Thickness(22, 14, 136, 20);
-        PanelBody.Margin = _compact ? new Thickness(12, 10) : new Thickness(20, 16, 20, 15);
-        PanelBody.Spacing = _compact ? 3 : _mode == StartMode.Process ? 5 : IsFlyout ? 8 : 12;
-        Options.Spacing = _mode == StartMode.Process ? 0 : 5;
         Footer.IsVisible = !_compact && !appearance && _mode != StartMode.Profiles;
+        PanelBody.Spacing = _compact ? 3 : dense || _mode == StartMode.Process ? 5 : IsFlyout ? 8 : 12;
+        // The lower edge remains clear when profiles or preferences scroll over the artwork.
+        Surface.Margin = !Footer.IsVisible && !_compact ? new Thickness(0, 0, 0, 9) : default;
+        PanelBody.Margin = _compact ? new Thickness(12, 10) :
+            new Thickness(20, dense ? 9 : 16, 20, Footer.IsVisible ? PanelBody.Spacing : 6);
+        Options.Spacing = _mode == StartMode.Process ? 0 : dense ? 2 : 5;
+        PersonalTitle.IsVisible = shared && !appearance && (_main.HasSession || !_compact && _main.CanStart);
+        PersonalTitle.Text = PersonalTitle.IsVisible ? _main.PersonalTitle : null;
         UpdateSky();
-        Options.IsVisible = !_compact && !appearance && !_main.NeedsRecovery && !_main.IsPaused && _mode != StartMode.Profiles &&
+        Options.IsVisible = !reviewingJobs && !_compact && !appearance && !_main.NeedsRecovery && !_main.IsPaused && _mode != StartMode.Profiles &&
             (!_main.IsBusy || _main.IsSessionActive);
         if (!Options.IsVisible)
         {
@@ -484,46 +512,77 @@ internal sealed partial class SessionPanel : Window
     private void RefreshHeader(bool error)
     {
         RefreshPreview();
-        SessionStatus.Text = _main.StatusText;
-        SessionDetail.Text = _main.IsProcessSession ? $"{Localization.T("mode.process_end")} · {_main.ActiveOptionsText}"
-            : _mode == StartMode.Process ? Localization.T("mode.process_hint")
-            : _mode == StartMode.Profiles ? Localization.T("mode.profile_hint")
-            : _main.IsSessionActive && !_main.IsTimedSession && _main.ProfileName is null && !_main.OnlyOnMains ? _main.ActiveOptionsText
-            : _main.Session.Phase == SessionPhase.Idle ? _main.NextOptionsText : _main.DetailText;
-        SessionDetail.IsVisible = !AppearancePage.IsVisible && !error && !string.IsNullOrEmpty(SessionDetail.Text);
+        var visual = _main.TrayVisual;
+        var shared = _main.HasAgentJobs;
+        if (shared)
+        {
+            RefreshSharedHeader();
+        }
+        else
+        {
+            SessionStatus.Text = _main.StatusText;
+            SessionDetail.Text = _main.IsProcessSession ? $"{Localization.T("mode.process_end")} · {_main.ActiveOptionsText}"
+                : _mode == StartMode.Process ? Localization.T("mode.process_hint")
+                : _mode == StartMode.Profiles ? Localization.T("mode.profile_hint")
+                : _main.IsSessionActive && !_main.IsTimedSession && _main.ProfileName is null && !_main.OnlyOnMains
+                    ? _main.ActiveOptionsText
+                : _main.Session.Phase == SessionPhase.Idle ? _main.NextOptionsText : _main.DetailText;
+            SessionDetail.IsVisible = !AppearancePage.IsVisible && !error && !string.IsNullOrEmpty(SessionDetail.Text);
+        }
+        error |= visual.Mark == TrayMark.Recovery;
         SessionError.Text = _main.ErrorText;
         SessionNotice.IsVisible = !string.IsNullOrEmpty(SessionError.Text);
-        Terrain.SetAwake(_main.IsSessionActive);
+        Terrain.SetAwake(visual.Mark is TrayMark.Unlimited or TrayMark.Timed or TrayMark.Process);
         SessionNotice.Classes.Set("warning", !error);
         SessionNotice.Classes.Set("error", error);
         SessionError.Classes.Set("warning", !error);
         SessionError.Classes.Set("error", error);
 
-        var countdown = (_main.IsTimedSession || _main.IsPaused) && !string.IsNullOrEmpty(_main.RemainingText);
+        if (!shared)
+        {
+            var countdown = (_main.IsTimedSession || _main.IsPaused) && _main.RemainingText.Length > 0;
+            var text = countdown ? _main.RemainingText
+                : _main.IsBusy || error ? _main.StatusText
+                : _main.IsPaused ? Localization.T("mode.resume")
+                : _main.IsProcessSession ? _main.ProcessLabel
+                : _main.IsSessionActive ? Localization.FormatDuration(0)
+                : Localization.T("panel.start_for");
+            ShowHeading(text, countdown);
+        }
+    }
+
+    private void RefreshSharedHeader()
+    {
+        var overview = _main.SharedProtection;
+        SessionStatus.Text = overview.Active ? overview.Status : Localization.T("agents.more");
+        SessionDetail.Text = overview.Active ? overview.Detail : _main.AgentSummary;
+        SessionDetail.IsVisible = !AppearancePage.IsVisible;
+        ShowHeading(overview.Active ? overview.Computer.Text : overview.Status,
+            overview.Visual.Mark == TrayMark.Timed);
+    }
+
+    private void ShowHeading(string? text, bool countdown)
+    {
         SessionHeading.FlowDirection = countdown ? FlowDirection.LeftToRight : FlowDirection;
         if (countdown)
         {
-            ShowCountdown();
+            ShowCountdown(text!);
         }
         else
         {
             ResetCountdownHeight();
             SessionHeading.LineHeight = double.NaN;
             SessionHeading.FontSize = 25;
-            SessionHeading.Text = _main.IsBusy || error ? _main.StatusText
-                : _main.IsPaused ? Localization.T("mode.resume")
-                : _main.IsProcessSession ? _main.ProcessLabel
-                : _main.IsSessionActive ? Localization.FormatDuration(0) : Localization.T("panel.start_for");
+            SessionHeading.Text = text;
         }
         SessionStatus.IsVisible = SessionHeading.Text != SessionStatus.Text;
     }
 
     /// <summary>Keep the same row and left edge. Tabular figures let the shorter m:ss
     /// format use a larger size without measuring or padding the string on every tick.</summary>
-    private void ShowCountdown()
+    private void ShowCountdown(string text)
     {
-        var text = _main.RemainingText;
-        var small = _compact || AppearancePage.IsVisible;
+        var small = _compact || AppearancePage.IsVisible || _main.HasAgentJobs;
         var lineHeight = small ? 52 : 68;
         var fontSize = text.Length switch
         {
@@ -546,21 +605,24 @@ internal sealed partial class SessionPanel : Window
 
     private void RefreshOptions()
     {
-        SystemRow.IsVisible = _main.IsSessionActive && !_main.NeedsRecovery;
+        SystemRow.IsVisible = !_main.HasAgentJobs && _main.IsSessionActive && !_main.NeedsRecovery;
         DisplaySwitch.IsEnabled = LidSwitch.IsEnabled = !_main.IsBusy && !_main.NeedsRecovery;
         // While the system is processing a click keep the knob at the requested position.
         // Only a completed response can confirm or roll back the selection.
         var updating = _main.Session.Phase == SessionPhase.Updating;
         DisplaySwitch.IsChecked = updating ? _main.PreventDisplaySleep : _main.DisplayChecked;
         LidSwitch.IsChecked = updating ? _main.AllowClosedLid : _main.LidChecked;
-        DisplayHint.Text = Localization.T(_main.DisplayChecked ? "panel.screen_on" : "panel.screen_off");
-        LidHint.Text = Localization.T(_main.EffectiveLid ? "panel.lid_active" :
-            _main.AllowClosedLid ? "panel.lid_on" : "panel.lid_off");
+        var visual = _main.TrayVisual;
+        DisplayHint.Text = Localization.T(visual.Display && !_main.EffectiveDisplay ? "shared.screen_held" :
+            _main.DisplayChecked ? "panel.screen_on" : "panel.screen_off");
+        LidHint.Text = Localization.T(visual.Lid && !_main.EffectiveLid ? "shared.lid_held" :
+            _main.EffectiveLid ? "panel.lid_active" : _main.AllowClosedLid ? "panel.lid_on" : "panel.lid_off");
         ShowOptionMismatch(DisplaySwitch, DisplayWarning, DisplayHint, _main.PreventDisplaySleep, _main.EffectiveDisplay);
         ShowOptionMismatch(LidSwitch, LidWarning, LidHint, _main.AllowClosedLid, _main.EffectiveLid);
         var dense = _mode == StartMode.Process;
-        DisplayRow.MinHeight = LidRow.MinHeight = dense ? 44 : 55;
-        PowerRow.MinHeight = dense ? 44 : 52;
+        var tight = dense || _main.HasAgentJobs;
+        DisplayRow.MinHeight = LidRow.MinHeight = tight ? 44 : 55;
+        PowerRow.MinHeight = tight ? 44 : 52;
         PowerHint.IsVisible = !dense;
         if (dense)
         {
@@ -575,6 +637,9 @@ internal sealed partial class SessionPanel : Window
         AppearanceButton.IsEnabled = !_main.IsBusy;
         ExtendSession.IsVisible = _main.CanExtend;
         StopSession.IsVisible = _main.HasSession && !_main.IsBusy;
+        var stop = Localization.T(_main.HasAgentJobs ? "shared.stop" : "menu.stop");
+        AutomationProperties.SetName(StopSession, stop);
+        ToolTip.SetTip(StopSession, stop);
         ActiveActions.IsVisible = ExtendSession.IsVisible || StopSession.IsVisible;
         // Keep session controls available in settings, but reserve the accent for Done.
         var highlight = !AppearancePage.IsVisible && !_main.CanRetry;
@@ -596,12 +661,28 @@ internal sealed partial class SessionPanel : Window
         AutomationProperties.SetHelpText(toggle, warning.Text ?? hint.Text);
     }
 
+    private void RefreshAgentCountdown(AwakeSession changed)
+    {
+        if (AgentHost is { IsVisible: true, Content: AgentJobsPanel jobs })
+        {
+            jobs.RefreshTime(changed);
+        }
+    }
+
     private void RefreshCountdown()
     {
         RefreshPreview();
-        if (_main.IsTimedSession || (_main.IsPaused && _main.RemainingText.Length > 0))
+        if (_main.HasAgentJobs)
         {
-            ShowCountdown();
+            RefreshSharedHeader();
+            if (PersonalTitle.IsVisible && _main.HasSession)
+            {
+                PersonalTitle.Text = _main.PersonalTitle;
+            }
+        }
+        else if (_main.IsTimedSession || (_main.IsPaused && _main.RemainingText.Length > 0))
+        {
+            ShowCountdown(_main.RemainingText);
         }
         RefreshProgress();
     }
@@ -610,8 +691,35 @@ internal sealed partial class SessionPanel : Window
     {
         if (!_extensionStart.HasValue)
         {
-            DrawProgress(_main.SessionProgress);
+            DrawProgress(_main.TrayProgress);
         }
+    }
+
+    private void RefreshAgentJobs(bool otherPage)
+    {
+        AgentHost.IsVisible = !otherPage && _main.HasAgentJobs;
+        if (!_main.HasAgentJobs)
+        {
+            AgentHost.Content = null;
+        }
+        else if (AgentHost.IsVisible)
+        {
+            AgentHost.Content ??= new AgentJobsPanel(_main, target =>
+            {
+                RefreshLayout();
+                Surface.Offset = default;
+                StartTransition(target);
+            });
+            ((AgentJobsPanel)AgentHost.Content).Refresh();
+        }
+    }
+
+    internal void ShowAgentJobsForExit()
+    {
+        SetCompact(false);
+        Surface.Offset = default;
+        (AgentHost.Content as AgentJobsPanel)?.ShowForExit();
+        RefreshLayout();
     }
 
     private void DrawProgress(double? progress)
