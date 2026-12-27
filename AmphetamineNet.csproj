@@ -2,7 +2,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
-    <VersionPrefix>1.2.0</VersionPrefix>
+    <VersionPrefix>1.3.0</VersionPrefix>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -12,9 +12,20 @@
 
   <ItemGroup>
     <AvaloniaResource Include="Assets\**" />
+    <EmbeddedResource Include="Services/Locales/*.txt" WithCulture="false"
+                      LogicalName="AmphetamineNet.Locales.%(Filename).txt" />
     <Compile Remove="Tests/**/*.cs" />
     <InternalsVisibleTo Include="AmphetamineNet.Tests" />
   </ItemGroup>
+
+  <!-- The DMG compresses the app for download. Keep its assemblies individually
+       precompiled and uncompressed so the first menu can use file-backed code. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release' And '$(PublishSingleFile)' == 'true' And
+                            ('$(RuntimeIdentifier)' == 'osx-arm64' Or '$(RuntimeIdentifier)' == 'osx-x64')">
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <PublishReadyToRunComposite>false</PublishReadyToRunComposite>
+    <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
+  </PropertyGroup>
 
   <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('OSX')) And ('$(RuntimeIdentifier)' == '' Or $(RuntimeIdentifier.StartsWith('osx-')))">
     <CvDisplayLinkLibrary>$(BaseIntermediateOutputPath)native/$(Configuration)/$(RuntimeIdentifier)/libcvdisplaylink_fix.dylib</CvDisplayLinkLibrary>

@@ -7,6 +7,7 @@ internal sealed partial class OptionArt
 {
     private static readonly Rect SceneBounds = new(0, 0, 30, 17);
     private static readonly RoundedRect SceneClip = new(SceneBounds, 1.6);
+    private static readonly Matrix SceneMount = Matrix.CreateScale(0.98, 0.95) * Matrix.CreateTranslation(7.3, 9.2);
     private static readonly IBrush Petal = Ink(0xFFE67EAC);
     private static readonly IBrush WindowLight = Ink(0xFFFFD289);
     private static readonly IBrush Lantern = Ink(0xFFFFE7A8);
@@ -20,7 +21,7 @@ internal sealed partial class OptionArt
     private void DrawScene(DrawingContext context)
     {
         var scene = Landscape;
-        using var mount = context.PushTransform(Matrix.CreateScale(0.98, 0.95) * Matrix.CreateTranslation(7.3, 9.2));
+        using var mount = context.PushTransform(SceneMount);
         using var clip = context.PushClip(SceneClip);
         scene.Back.Draw(context);
         DrawSceneMotion(context, scene);
@@ -114,12 +115,24 @@ internal sealed partial class OptionArt
 
     private static void DrawLayer(DrawingContext context, DrawingGroup art, double x, double y)
     {
+        if (x == 0 && y == 0)
+        {
+            art.Draw(context);
+            return;
+        }
+
         using var drift = context.PushTransform(Matrix.CreateTranslation(x, y));
         art.Draw(context);
     }
 
     private static void DrawPose(DrawingContext context, DrawingGroup art, Point pivot, double angle, double x, double y)
     {
+        if (angle == 0)
+        {
+            DrawLayer(context, art, x, y);
+            return;
+        }
+
         using var pose = context.PushTransform(Matrix.CreateTranslation(-pivot.X, -pivot.Y) * Matrix.CreateRotation(angle) *
             Matrix.CreateTranslation(pivot.X + x, pivot.Y + y));
         art.Draw(context);

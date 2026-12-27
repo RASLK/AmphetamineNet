@@ -42,10 +42,104 @@ public sealed class PanelPerformanceTests(ITestOutputHelper output)
         }
     });
 
+    [PanelPerformance("interactions")]
+    public Task MeasuresRenderedInteractions() => WithPanel(async (main, panel, _) =>
+    {
+        panel.SetRenderScaling(2);
+        panel.AttachToTray(Anchor, menuBarTimer: true);
+        RenderPanel();
+        main.Theme = "newyear";
+        await Settle();
+        Batch("editor", 20, _ => Click(panel.RestartTimer));
+        Batch("first-gallery", 1, _ => panel.ShowAppearance(true));
+        await Settle();
+        Batch("page", 24, i => Click(i % 2 == 0 ? panel.ThemeNextPage : panel.ThemePreviousPage));
+        await Settle();
+        Batch("palette", 24, i => main.Theme = i % 2 == 0 ? "forest" : "newyear");
+        await Settle();
+        Assert.Equal("newyear", main.Theme);
+
+        // Include the intentional dwell and dispatch. The first pointer entry
+        // is separate from movement within a gallery already being previewed.
+        var hover = new double[12];
+        for (var i = 0; i <= hover.Length; i++)
+        {
+            var key = i % 2 == 0 ? "forest" : "sunset";
+            var target = panel.ThemeChoices.Children.OfType<Button>().Single(tile => Equals(tile.Tag, key));
+            var center = target.TranslatePoint(new Point(target.Bounds.Width / 2, target.Bounds.Height / 2), panel)!.Value;
+            var start = Stopwatch.GetTimestamp();
+            panel.MouseMove(center);
+            while (panel.RequestedThemeVariant != PanelTheme.Variant(key))
+            {
+                Assert.True(Stopwatch.GetElapsedTime(start) < Timeout, key);
+                await Task.Delay(10);
+            }
+            RenderPanel();
+            var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            if (i == 0)
+            {
+                output.WriteLine(FormattableString.Invariant($"interaction first-hover {elapsed:F2} ms"));
+            }
+            else
+            {
+                hover[i - 1] = elapsed;
+            }
+            await Settle();
+        }
+        Report("adjacent-hover", hover);
+        Assert.Equal("newyear", main.Theme);
+        panel.ShowAppearance(false);
+        await Settle();
+        Batch("gallery", 24, i => panel.ShowAppearance(i % 2 == 0));
+        await Settle();
+        Batch("reopen", 30, _ =>
+        {
+            panel.DismissFlyout();
+            panel.AttachToTray(Anchor, menuBarTimer: true);
+        });
+        panel.DismissFlyout();
+        await main.SettingsWritten.WaitAsync(Timeout);
+
+        static void Click(Button button) => button.RaiseEvent(new(Button.ClickEvent));
+
+        static async Task Settle()
+        {
+            await Task.Delay(420);
+            RenderPanel();
+        }
+
+        void Batch(string name, int count, Action<int> act)
+        {
+            var samples = new double[count];
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < count; i++)
+            {
+                var start = Stopwatch.GetTimestamp();
+                act(i);
+                RenderPanel();
+                samples[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            }
+            Report(name, samples, (GC.GetAllocatedBytesForCurrentThread() - before) / count);
+        }
+
+        void Report(string name, double[] samples, long? uiBytes = null)
+        {
+            Array.Sort(samples);
+            var p95 = samples[(int)Math.Ceiling(samples.Length * .95) - 1];
+            output.WriteLine(FormattableString.Invariant(
+                $"interaction {name} n={samples.Length} p50={samples[(samples.Length - 1) / 2]:F2} p95={p95:F2} peak={samples[^1]:F2} ui-bytes={uiBytes}"));
+        }
+    });
+
     [PanelPerformance("first-frame")]
     public Task MeasuresFirstHeadlessFrame() => WithPanel((_, panel, _) =>
     {
+        using var process = Process.GetCurrentProcess();
+        var cpuBefore = process.TotalProcessorTime;
+        var attach = 0d;
         var first = OpenAndCapture();
+        var firstAttach = attach;
+        var firstCpu = (process.TotalProcessorTime - cpuBefore).TotalMilliseconds;
         var reopens = new double[20];
         for (var index = 0; index < reopens.Length; index++)
         {
@@ -55,12 +149,15 @@ public sealed class PanelPerformanceTests(ITestOutputHelper output)
         var median = (reopens[9] + reopens[10]) / 2;
         output.WriteLine(FormattableString.Invariant(
             $"prepared first frame {first:F2} ms, 20 reopens median {median:F2} ms, p95 {reopens[18]:F2} ms"));
+        output.WriteLine(FormattableString.Invariant(
+            $"first open: attach {firstAttach:F2} ms, capture {first - firstAttach:F2} ms, process CPU including dismissal {firstCpu:F2} ms"));
         return Task.CompletedTask;
 
         double OpenAndCapture()
         {
             var start = Stopwatch.GetTimestamp();
             panel.AttachToTray(Anchor, menuBarTimer: true);
+            attach = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             using var frame = panel.CaptureRenderedFrame();
             var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             Assert.True(frame is not null && frame.PixelSize.Width > 0 && frame.PixelSize.Height > 0);
@@ -73,42 +170,57 @@ public sealed class PanelPerformanceTests(ITestOutputHelper output)
     [PanelPerformance("duration")]
     public Task MeasuresManagedMemoryOverTime() => WithPanel(async (main, panel, tray) =>
     {
-        var minutesText = Environment.GetEnvironmentVariable("AMPHETAMINE_PANEL_PERF_MINUTES") ?? "1440";
-        Assert.True(double.TryParse(minutesText, NumberStyles.Float, CultureInfo.InvariantCulture, out var minutes)
-            && minutes is >= .05 and <= 10080, "Set AMPHETAMINE_PANEL_PERF_MINUTES between 0.05 and 10080.");
-        var duration = TimeSpan.FromMinutes(minutes);
+        var openDuration = ReadDuration("AMPHETAMINE_PANEL_PERF_MINUTES", TimeSpan.FromDays(1));
+        var hiddenDuration = ReadDuration("AMPHETAMINE_PANEL_PERF_HIDDEN_MINUTES", TimeSpan.FromSeconds(2));
         main.Theme = "newyear";
         panel.AttachToTray(Anchor, menuBarTimer: true);
         await main.SettingsWritten.WaitAsync(Timeout);
         await Task.Delay(TimeSpan.FromSeconds(2));
 
         var path = Path.Combine(Path.GetTempPath(), $"amphetamine-panel-duration-{Guid.NewGuid():N}.csv");
+        using var process = Process.GetCurrentProcess();
         using var report = new StreamWriter(path) { AutoFlush = true };
-        report.WriteLine("elapsed_seconds,interval_panel_ticks,interval_tray_frames,interval_ui_allocated_bytes,interval_process_allocated_bytes,managed_live_bytes");
-        report.WriteLine($"0,0,0,0,0,{Retained()}");
+        report.WriteLine("elapsed_seconds,interval_panel_ticks,interval_tray_frames,interval_ui_allocated_bytes,interval_process_allocated_bytes,managed_live_bytes,working_set_bytes,interval_cpu_ms,interval_seconds,panel_visible");
+        report.WriteLine($"0,0,0,0,0,{Retained()},{process.WorkingSet64},0,0,1");
         var elapsed = Stopwatch.StartNew();
-        while (elapsed.Elapsed < duration)
+        await RecordPhase(openDuration, visible: true);
+        panel.DismissFlyout();
+        await RecordPhase(hiddenDuration, visible: false);
+        output.WriteLine($"Duration report in the temporary directory: {Path.GetFileName(path)}");
+
+        static TimeSpan ReadDuration(string variable, TimeSpan fallback)
         {
-            var remaining = duration - elapsed.Elapsed;
-            var interval = remaining < TimeSpan.FromMinutes(1) ? remaining : TimeSpan.FromMinutes(1);
-            if (interval < TimeSpan.FromMilliseconds(50))
+            if (Environment.GetEnvironmentVariable(variable) is not { } value)
             {
-                break;
+                return fallback;
             }
-            var updates = tray.Updates;
-            var sample = await Measure(panel, interval);
-            Assert.True(sample.Ticks > 0);
-            Assert.True(tray.Updates > updates);
-            report.WriteLine(FormattableString.Invariant(
-                $"{elapsed.Elapsed.TotalSeconds:F3},{sample.Ticks},{tray.Updates - updates},{sample.UiBytes},{sample.ProcessBytes},{Retained()}"));
+            Assert.True(double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var minutes)
+                && minutes is >= .05 and <= 10080, $"Set {variable} between 0.05 and 10080.");
+            return TimeSpan.FromMinutes(minutes);
         }
 
-        panel.DismissFlyout();
-        var hiddenUpdates = tray.Updates;
-        var hidden = await Measure(panel, TimeSpan.FromSeconds(2));
-        Assert.Equal(0, hidden.Ticks);
-        Assert.True(tray.Updates > hiddenUpdates);
-        output.WriteLine($"Duration report in the temporary directory: {Path.GetFileName(path)}");
+        async Task RecordPhase(TimeSpan duration, bool visible)
+        {
+            var remaining = duration;
+            while (remaining > TimeSpan.Zero)
+            {
+                // Include a short tail in the current sample so it contains at least one tray update.
+                var interval = remaining < TimeSpan.FromSeconds(62) ? remaining : TimeSpan.FromMinutes(1);
+                var previous = tray.Updates;
+                process.Refresh();
+                var before = process.TotalProcessorTime;
+                var sample = await Measure(panel, interval);
+                process.Refresh();
+                var cpu = process.TotalProcessorTime - before;
+                var workingSet = process.WorkingSet64;
+                Assert.Equal(visible, panel.IsVisible);
+                Assert.Equal(visible, sample.Ticks > 0);
+                Assert.True(tray.Updates > previous);
+                report.WriteLine(FormattableString.Invariant(
+                    $"{elapsed.Elapsed.TotalSeconds:F3},{sample.Ticks},{tray.Updates - previous},{sample.UiBytes},{sample.ProcessBytes},{Retained()},{workingSet},{cpu.TotalMilliseconds:F3},{sample.Seconds:F3},{(visible ? 1 : 0)}"));
+                remaining -= interval;
+            }
+        }
     });
 
     [PanelPerformance("soak")]
@@ -213,12 +325,12 @@ public sealed class PanelPerformanceTests(ITestOutputHelper output)
         var ticks = 0;
         void OnTick(object? sender, EventArgs args) => ticks++;
         frames.Tick += OnTick;
-        // Headless renders only on request. Do not copy pixels during the sampling interval.
-        using var render = DispatcherTimer.Run(() =>
+        // A hidden window must not acquire an artificial 60 Hz render loop from the probe.
+        using var render = panel.IsVisible ? DispatcherTimer.Run(() =>
         {
             AvaloniaHeadlessPlatform.ForceRenderTimerTick();
             return true;
-        }, TimeSpan.FromMilliseconds(16), DispatcherPriority.Background);
+        }, TimeSpan.FromMilliseconds(16), DispatcherPriority.Background) : null;
         try
         {
             var before = GC.GetTotalAllocatedBytes(precise: true);

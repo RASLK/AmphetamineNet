@@ -11,8 +11,9 @@ internal enum SessionPhase
 /// Owned by the UI dispatcher. Blocking OS calls and condition checks run on workers.
 /// The active operation keeps exclusive access until it either commits or releases its requests.
 /// </summary>
-internal sealed class AwakeSession : IDisposable
+internal sealed partial class AwakeSession : IDisposable
 {
+    private static readonly TimeSpan TickInterval = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(1);
     private readonly IKeepAwakeProvider _provider;
     private readonly TimeProvider _clock;
@@ -23,6 +24,9 @@ internal sealed class AwakeSession : IDisposable
     private Task _operation = Task.CompletedTask;
     private Task _cancellation = Task.CompletedTask;
     private ITimer? _timer;
+    private (long ArmedAt, TimeSpan Delay) _timerCadence;
+    private long _timerRevision;
+    private DateTimeOffset? _countdownBoundary;
     private long _generation;
     private long? _pollingTick;
     private ConditionChecks? _checks;
@@ -117,7 +121,7 @@ internal sealed class AwakeSession : IDisposable
             _checks = new ConditionChecks(processAlive, onMains);
         }
 
-        EnsureTimer();
+        RefreshTimerOwnership();
         return RunOperation(() => ApplyAsync(options, updating: false));
     }
 
@@ -138,6 +142,12 @@ internal sealed class AwakeSession : IDisposable
         {
             return Task.CompletedTask;
         }
+        ReplacePowerCondition(onMains);
+        return RunOperation(() => ApplyAsync(options, updating: IsActive));
+    }
+
+    private void ReplacePowerCondition(Func<bool?>? onMains)
+    {
         var process = _checks?.ProcessAlive;
         if (_checks is not null)
         {
@@ -145,31 +155,28 @@ internal sealed class AwakeSession : IDisposable
         }
         _checks = process is null && onMains is null ? null : new ConditionChecks(process, onMains);
         _pauseRequested = false;
-        if (_checks is null && !EndsAt.HasValue)
-        {
-            _generation++;
-            _timer?.Dispose();
-            _timer = null;
-        }
-        EnsureTimer();
-        return RunOperation(() => ApplyAsync(options, updating: IsActive));
+        RefreshTimerOwnership();
     }
 
-    private async Task ApplyAsync(AwakeOptions options, bool updating, bool allowReapply = false)
+    private async Task ApplyAsync(AwakeOptions options, bool updating, bool allowReapply = false,
+        bool retainApplied = false, bool editingPower = false)
     {
         var mayHoldRequests = Phase == SessionPhase.Active;
+        var applied = retainApplied ? Applied : default;
+        var frozenDuration = editingPower && _durationRemaining is { } remaining
+            ? new FrozenDuration(remaining, _length) : (FrozenDuration?)null;
         using var request = new CancellationTokenSource();
         _pending = request;
+        EditingPower = editingPower;
         Phase = updating ? SessionPhase.Updating : SessionPhase.Starting;
         Changed?.Invoke();
         var failed = false;
-        AppliedAwakeOptions applied = default;
 
         if (!ShouldEnd())
         {
             await RefreshConditionsAsync(request.Token);
         }
-        if (!ShouldEnd() && !ShouldPause())
+        if (!retainApplied && !ShouldEnd() && !ShouldPause())
         {
             mayHoldRequests = true;
             try
@@ -218,11 +225,11 @@ internal sealed class AwakeSession : IDisposable
             }
             if (mayHoldRequests)
             {
-                await ReleaseAsync(next);
+                await ReleaseAsync(next, frozenDuration);
             }
             else
             {
-                Complete(next);
+                Complete(next, frozenDuration);
             }
             return;
         }
@@ -233,9 +240,10 @@ internal sealed class AwakeSession : IDisposable
         {
             _durationEndsAt = _clock.GetUtcNow() + left;
             _durationRemaining = null;
-            EnsureTimer();
+            RefreshTimerOwnership();
         }
 
+        EditingPower = false;
         Phase = SessionPhase.Active;
         Changed?.Invoke();
     }
@@ -272,6 +280,7 @@ internal sealed class AwakeSession : IDisposable
         var extension = TimeSpan.FromMinutes(15);
         _durationEndsAt += extension;
         _length += extension;
+        TimingRevision++;
         Changed?.Invoke();
     }
 
@@ -298,7 +307,7 @@ internal sealed class AwakeSession : IDisposable
         return RunOperation(() => ReleaseAsync(SessionPhase.Ended));
     }
 
-    private async Task ReleaseAsync(SessionPhase success)
+    private async Task ReleaseAsync(SessionPhase success, FrozenDuration? frozenDuration = null)
     {
         if (success != SessionPhase.Paused)
         {
@@ -317,16 +326,18 @@ internal sealed class AwakeSession : IDisposable
             return;
         }
         Applied = default;
-        Complete(success == SessionPhase.Paused && ShouldEnd() ? SessionPhase.Ended : success);
+        Complete(success == SessionPhase.Paused && ShouldEnd() ? SessionPhase.Ended : success, frozenDuration);
     }
 
-    private void Complete(SessionPhase phase)
+    private void Complete(SessionPhase phase, FrozenDuration? frozenDuration = null)
     {
         if (phase != SessionPhase.Paused)
         {
             ResetSession();
         }
+        _failedPowerEditDuration = phase == SessionPhase.Failed ? frozenDuration : null;
         _pauseRequested = false;
+        EditingPower = false;
         Phase = phase;
         Changed?.Invoke();
     }
@@ -342,6 +353,8 @@ internal sealed class AwakeSession : IDisposable
         {
             _durationRemaining = Remaining;
             _durationEndsAt = null;
+            TimingRevision++;
+            RefreshTimerOwnership();
         }
     }
 
@@ -419,18 +432,65 @@ internal sealed class AwakeSession : IDisposable
         }
     }
 
-    /// <summary>A tick can outlive Dispose. Recheck ownership after dispatch and bound the queue to one tick.</summary>
-    private void EnsureTimer()
+    private void RefreshTimerOwnership()
     {
-        if (_timer is not null || (EndsAt is null && _checks is null))
+        var end = EndsAt;
+        if (end is null && _checks is null)
         {
+            _timer?.Dispose();
+            _timer = null;
+            _countdownBoundary = null;
             return;
         }
 
+        var now = _clock.GetUtcNow();
+        _countdownBoundary = end is { } deadline ? NextCountdownBoundary(deadline, now) : null;
+        var delay = _countdownBoundary is { } boundary ? CountdownDelay(boundary, now) : TickInterval;
+        if (_timer is null)
+        {
+            StartTimer(delay);
+        }
+        else if (end.HasValue && (_checks is null || delay < TimeUntilNextTick()))
+        {
+            // A timing edit may bring a condition tick forward. Keep one that is already closer.
+            RearmTimer(delay);
+        }
+    }
+
+    private static DateTimeOffset NextCountdownBoundary(DateTimeOffset end, DateTimeOffset now)
+    {
+        var remaining = (end - now).Ticks;
+        var wholeSecondsAfterBoundary = Math.Max(0, remaining - 1) / TimeSpan.TicksPerSecond;
+        return end.AddTicks(-wholeSecondsAfterBoundary * TimeSpan.TicksPerSecond);
+    }
+
+    // System timers use whole milliseconds. Round up to reach the new displayed second.
+    private static TimeSpan CountdownDelay(DateTimeOffset boundary, DateTimeOffset now) =>
+        TimeSpan.FromMilliseconds(Math.Max(1, Math.Ceiling((boundary - now).TotalMilliseconds)));
+
+    private TimeSpan TimeUntilNextTick()
+    {
+        var remaining = (_timerCadence.Delay - _clock.GetElapsedTime(_timerCadence.ArmedAt)).Ticks;
+        return TimeSpan.FromTicks(remaining > 0 ? remaining
+            : TimeSpan.TicksPerSecond + remaining % TimeSpan.TicksPerSecond);
+    }
+
+    private void RearmTimer(TimeSpan delay)
+    {
+        _timerCadence = (_clock.GetTimestamp(), delay);
+        Interlocked.Increment(ref _timerRevision);
+        _timer?.Change(delay, TickInterval);
+    }
+
+    /// <summary>A tick can outlive Dispose. Recheck ownership after dispatch and bound the queue to one tick.</summary>
+    private void StartTimer(TimeSpan delay)
+    {
         var generation = _generation;
         var queued = 0;
-        _timer = _clock.CreateTimer(_ =>
+        ITimer? timer = null;
+        _timer = timer = _clock.CreateTimer(_ =>
         {
+            var revision = Volatile.Read(ref _timerRevision);
             if (Interlocked.Exchange(ref queued, 1) != 0)
             {
                 return;
@@ -439,7 +499,7 @@ internal sealed class AwakeSession : IDisposable
             _post(() =>
             {
                 Interlocked.Exchange(ref queued, 0);
-                if (generation != _generation || IsClosing)
+                if (generation != _generation || timer != _timer || IsClosing)
                 {
                     return;
                 }
@@ -452,12 +512,41 @@ internal sealed class AwakeSession : IDisposable
                 {
                     _ = PollAsync(generation);
                 }
-                if ((IsActive || Paused) && EndsAt.HasValue)
+                if (EndsAt is { } end)
                 {
-                    TimeChanged?.Invoke();
+                    OnCountdownTick(end, revision);
                 }
             });
-        }, null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+        }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        RearmTimer(delay);
+    }
+
+    private void OnCountdownTick(DateTimeOffset end, long revision)
+    {
+        var now = _clock.GetUtcNow();
+        if (now >= end)
+        {
+            _ = StopAsync();
+            return;
+        }
+
+        var next = NextCountdownBoundary(end, now);
+        if (next == _countdownBoundary)
+        {
+            // This tick landed before the displayed second changed. A queued tick from
+            // before a timing edit must leave the new schedule alone.
+            if (revision == _timerRevision)
+            {
+                RearmTimer(CountdownDelay(next, now));
+            }
+            return;
+        }
+
+        _countdownBoundary = next;
+        if (IsActive || Paused)
+        {
+            TimeChanged?.Invoke();
+        }
     }
 
     private async Task PollAsync(long generation)
@@ -542,9 +631,11 @@ internal sealed class AwakeSession : IDisposable
 
     private void ResetSession()
     {
+        TimingRevision++;
         _generation++;
         _timer?.Dispose();
         _timer = null;
+        _countdownBoundary = null;
         if (_checks is not null)
         {
             _checks.Retired = true;
@@ -554,6 +645,7 @@ internal sealed class AwakeSession : IDisposable
         _durationEndsAt = null;
         _durationRemaining = null;
         _length = null;
+        _failedPowerEditDuration = null;
         _stopRequested = false;
         _pauseRequested = false;
     }

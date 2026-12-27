@@ -168,7 +168,7 @@ internal sealed class TrayMenu : IDisposable
         RefreshDetails();
         RefreshStatus();
         _toggle.Header = _tray.ToggleSessionHeader;
-        _toggle.IsVisible = !_main.IsBusy && !_main.NeedsRecovery;
+        _toggle.IsVisible = _main.CanStart || _main.CanStop;
         _panel.Header = Localization.T("menu.panel");
         _mini.Header = Localization.T("panel.compact");
         _mini.IsVisible = _main.IsSessionActive && !_main.IsBusy && !_main.IsPartial;
@@ -180,7 +180,7 @@ internal sealed class TrayMenu : IDisposable
         _retry.IsVisible = _main.CanRetry;
 
         _timer.Header = Localization.T(_main.IsSessionActive ? "menu.restart" : "menu.timer");
-        _timer.IsEnabled = !_main.IsBusy && !_main.NeedsRecovery && !_main.IsPaused;
+        _timer.IsEnabled = _main.CanStart || _main.CanEditSessionTime;
         _custom.Header = Localization.T("menu.custom_time");
         foreach (var (minutes, item) in _quick)
         {

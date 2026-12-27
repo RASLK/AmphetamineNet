@@ -32,26 +32,29 @@ AmphetamineNet keeps the computer awake for a set time or indefinitely on **macO
 
 ## Features
 
-- On macOS, click the menu bar icon to open the controls below it. Click again or switch windows to dismiss without stopping the session. **Appearance** lets you hide the countdown next to the icon. Windows uses the primary click for the flyout and the secondary click for the native menu. Linux keeps the startup window and can open a flyout when the desktop forwards activation and X11 supplies a pointer location.
+- On macOS, click the menu bar icon to open the controls below it. Click again or switch windows to dismiss without stopping the session. If the menu bar is still being laid out, the flyout uses the click location. Without a usable position, it opens at the top right of the primary work area after three short checks. **Appearance** lets you hide the countdown next to the icon. Windows uses the primary click for the flyout and the secondary click for the native menu. Linux keeps the startup window and can open a flyout when the desktop forwards activation and X11 supplies a pointer location.
 - **Until** takes a local time today or tomorrow. **Process** follows an already running process by PID and start time. Losing access or exiting ends the session. Stopping a session never terminates the selected process.
-- Select **Only on AC power** before starting. On battery or unknown power the app releases its requests. A duration resumes with its remaining time. Absolute deadlines and process exits still apply during the pause.
+- Set **Only on AC power** before starting or change it for the current personal timer, deadline or unlimited session. An in-session change lasts for this session only. On battery or unknown power the app releases its requests. A duration resumes with its remaining time. Absolute deadlines and process exits still apply during the pause.
 - **Profiles** saves named combinations of duration, display, lid and power options. A profile starts one session without changing the usual quick-start preferences.
 - Choose **Themes** at the bottom of the panel. Keep **System** (default) or select one of 18 illustrated themes. The panel and custom timer use the same palette. Changing themes keeps the current session and its deadline.
 - **Animations** controls the tray icon, flyout transitions and landscape. The landscape pauses when you minimize or close the panel or switch to the mini panel. The native macOS tray also respects **Reduce Motion** without changing the saved preference. With animations off, the scene still shows how far the timer has progressed.
 - Open the panel from the tray to see the session status, applied options, remaining time and end time. On Linux the panel opens at startup, including on desktops without a tray.
 - The tray menu shows status and warnings, offers start and stop, and lets you extend a timed session by 15 minutes. Quick starts for 15, 30 and 60 minutes appear when available. Choose the full set of durations from **Timer**. Selecting a duration starts a session or restarts its timer.
+- Use the pencil to change your own session time. When there are no AI jobs you can also click the countdown. **+15 min** extends the existing timer. A new duration starts counting from now. **Until** lets you change the date and time. **Undo** restores the previous end for up to eight seconds if it has not expired. Editing the time keeps protection in place and leaves AI jobs untouched. Esc discards a draft. The custom timer dialog closes if the original timer expires, changes or is replaced. During an option update it keeps your input until you can confirm it.
 - In the flyout, use **∞** to switch from a regular timer to an unlimited session. The same button now starts a fresh timer for your last duration, or one hour if you have yet to choose one. Click anywhere on an option row to toggle it.
 - Presets are **Indefinitely**, 5 / 15 / 30 minutes and 1 / 2 / 5 / 8 hours. A custom duration accepts 1–1,440 minutes and is remembered.
-- Choose **Mini panel · always on top** for a live countdown with extend and stop controls. Expand it with Esc. On Linux, the tray shows the deadline and the panel shows seconds. During a session the switches show the options accepted by the OS. After a partial failure, retry or save the working mode.
+- Choose **Mini panel · always on top** for a live countdown with extend and stop controls. Expand it with Esc. Both the mini panel and the editor show which AI protection will remain when you stop your session. While power is being checked, **Stop** ends your personal session. Esc leaves it running. On Linux, the tray shows the deadline and the panel shows seconds. During a session the switches show the options accepted by the OS. After a partial failure, retry or save the working mode.
 - **Keep display awake** requests that the display stay on. **Allow closed lid** enables the optional macOS feature described below. The status shows when a requested feature could not be applied or when restoring sleep needs a retry.
-- Language and settings persist between launches. Settings are stored in `AmphetamineNet/settings.json` under the user application-data directory. Change the language from the tray or the panel.
+- All 30 interface languages have complete embedded catalogs. Language and settings persist between launches. Settings are stored in `AmphetamineNet/settings.json` under the user application-data directory. Change the language from the tray or the panel.
 - A small interpose dylib provides a workaround for the `Avalonia.Native` render-timer crash on macOS 26 (`CVDisplayLinkCreateWithActiveCGDisplays`, error `-6661`).
 
 ## Reading the tray icon
 
 **In the macOS menu bar**, a crescent means idle and ∞ means the session has no time limit. The theme extends around the laptop. Snow falls over the banks in New Year, fireflies move among the trees in Forest, and the sun dips towards the water in Sunset. When the countdown appears, the scene fits inside the laptop so the button keeps its width.
 
-Hover over the icon to see it respond or click to open the flyout. In **Appearance**, use the arrows or **Page Up** and **Page Down** to browse six previews at a time. Hover over a tile or use **Tab** to see it move. Click to apply the theme. **System** is available on all three pages. The gallery reopens on the page with your current theme.
+Hover over the icon to see it respond or click to open the flyout. In **Appearance**, use the arrows or **Page Up** and **Page Down** to browse six previews at a time. Hover or focus a tile with **Tab** for 300 ms to preview the entire panel. Moving between tiles keeps the last preview visible until the next one is ready. On a page change the preview follows the newly focused tile. Hover takes priority until the pointer leaves, then keyboard focus takes over. Click to apply the theme. Click the star or press **F** to toggle a favorite. **System** is available on all three pages. The gallery reopens on the page with your current theme.
+
+Under **Themes → Settings**, choose Calm, Standard or Vivid intensity. Automatic themes use local time. Sakura starts at 06:00, Forest at 10:00, Sunset at 17:00 and Cosmos at 21:00. Turning the schedule off brings back the last manual choice. Picking a theme applies it and turns the schedule off.
 
 ![Browsing all three pages and applying the new themes during an unlimited session](docs/media/tray-gallery.gif)
 
@@ -87,7 +90,7 @@ A moon means idle, a clock means a timed session, ∞ means unlimited and a tria
 
 ## How "closed lid" works
 
-**Allow closed lid** is off by default. When you select it and start a session, the app checks existing sleep settings. It uses IOKit and, when needed, Power Protect. The default keep-awake session uses IOKit and needs no administrator prompt.
+**Allow closed lid** is off by default. It requires a Mac whose lid sensor is detected by macOS. A desktop Mac still supports keeping the computer and display awake. When you select it and start a session, the app checks existing sleep settings. It uses IOKit and, when needed, Power Protect. The default keep-awake session uses IOKit and needs no administrator prompt.
 
 If Power Protect is needed and the rule is missing, macOS may prompt for administrator authorization to install `/etc/sudoers.d/amphetamine-net`. The rule grants the current user passwordless access to these two commands only.
 
@@ -102,7 +105,9 @@ If the Mac app stops unexpectedly, the next launch checks its local recovery rec
 
 ## Settings and quick actions
 
-Choose **Settings** next to **Themes** at the bottom of the panel. Opening at login and starting a session when the app opens are separate, opt-in settings. A second launch cannot create another session owner. On macOS, move the app out of the disk image before enabling login. Login registration is per user through a LaunchAgent on macOS, Run on Windows or XDG Autostart on Linux.
+Choose **Settings** next to **Themes** at the bottom of the panel. **General** covers startup, language and MCP. **Controls** covers tray actions, shortcuts and optional haptic feedback on compatible Mac trackpads. Feedback confirms the switch you just changed, even if a different option still needs a retry. **Status** shows power and app status. Use the arrow keys, Home and End to move between choices and Enter or Space to select one.
+
+Opening at login and starting a session when the app opens are separate, opt-in settings. A second launch cannot create another session owner. On macOS, move the app out of the disk image before enabling login. Login registration is per user through a LaunchAgent on macOS, Run on Windows or XDG Autostart on Linux.
 
 | Action | macOS | Windows | Linux |
 | --- | --- | --- | --- |
@@ -118,11 +123,11 @@ Global shortcuts are off by default. On Mac the keys use the physical US positio
 
 ## Local AI agents (MCP)
 
-Ask an agent to keep the computer awake while it builds a project. A second chat can request the display for an export. When the export finishes, the display can dim again while the build keeps running. Stopping your manual timer leaves both agents’ jobs alone.
+Ask an agent to keep the computer awake while it builds a project. A second chat can request the display for an export. When the export finishes, the display can dim again while the build keeps running. Stopping your manual timer leaves both agents’ jobs alone. Expand **AI jobs** to review each job’s deadline and limitations. **Remove protection** releases only the selected request. Its process keeps running.
 
 ### Connect once
 
-1. Run AmphetamineNet 1.2.0 or later. Turn on **Settings → Local agents (MCP)** and keep the app running. Access is off by default.
+1. Run AmphetamineNet 1.2.0 or later. Turn on **Settings → General → Local agents (MCP)** and keep the app running. Access is off by default.
 2. Configure a local `stdio` server in your MCP client. Set the command to the absolute path of the same executable and pass `--mcp` as its only argument. For a local Release build on macOS, run this from the project root in a second terminal.
 
    ```sh
@@ -137,7 +142,7 @@ Ask an agent to keep the computer awake while it builds a project. A second chat
 
 Each task gets a fresh `requestId` and its own `leaseId` from `awake_acquire`. Use the same connection and lease to check, change or release that job. The app combines active requests and releases its last hold when they all finish. The OS decides when to sleep.
 
-**If the agent disconnects**, a timed job still expires. An indefinite job stays active until you expand **AI jobs**, select it with the arrows and end it. Disabling MCP blocks further commands and preserves existing jobs.
+**If the agent disconnects**, a timed job still expires. An indefinite job stays active until you expand **AI jobs**, select it with the arrows and choose **Remove protection**. Disabling MCP blocks further commands and preserves existing jobs.
 
 [Подключение на русском, примеры для двух чатов и описание инструментов](docs/mcp.ru.md)
 
@@ -146,7 +151,7 @@ Each task gets a fresh `requestId` and its own `leaseId` from `awake_acquire`. U
 - **Windows** uses separate `SystemRequired` and `DisplayRequired` Power Requests. After a wake notification the app rechecks the deadline and conditions before renewing the requests. Modern Standby on battery can limit their duration.
 - **Linux** uses a systemd-logind sleep inhibitor. Keeping the display on requires a graphical session with `DBUS_SESSION_BUS_ADDRESS` and `org.freedesktop.ScreenSaver`. If the display request fails or its service disappears, the app reports the missing display protection.
 - For **Linux shortcuts**, run `./install-desktop.sh` inside the extracted application folder if your desktop requires an application ID. Then enable shortcuts in Settings and accept the desktop dialog. The [GlobalShortcuts portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html) decides which keys are available. If it returns no saved bindings after a restart, enable them again in Settings. Run `./install-desktop.sh --uninstall` before moving or removing the folder.
-- The closed-lid option is available on macOS.
+- The closed-lid option requires a Mac with a detected lid sensor.
 
 ## Requirements
 
@@ -183,7 +188,7 @@ On macOS, the standard .NET 10 apphost launch loads the CVDisplayLink fix direct
 
 ### Local self-contained builds
 
-The project defaults to version `1.2.0`. When building on a Mac, `AmphetamineNet.csproj` compiles the native libraries for the selected macOS RID.
+The project defaults to version `1.3.0`. When building on a Mac, `AmphetamineNet.csproj` compiles the native libraries for the selected macOS RID.
 
 ```bash
 dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 --self-contained true -o publish/osx-arm64
@@ -196,8 +201,10 @@ Run the executable from its output directory on the matching OS and architecture
 
 ### Build a DMG locally
 
+The macOS Release single-file build precompiles assemblies individually with ReadyToRun. The DMG handles compression. This trades installation size for a faster first menu frame. Plain `dotnet run` still uses the development build path. To measure startup, build once and launch the published executable on the matching Mac.
+
 ```bash
-version=1.2.0
+version=1.3.0
 
 dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 -o publish/osx-arm64 --self-contained true \
   -p:Version="$version" -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
@@ -219,7 +226,7 @@ packaging/macos/create-app-dmg.sh \
 
 Use one release path per version. For a manually chosen version, check the tags on GitHub and push only the intended tag. The automatic patch release uses a separate push to `release`.
 
-Each package has a corresponding `.sha256sum` file. For example, version `1.2.0` uses `AmphetamineNet-1.2.0-win-x64.zip` and `AmphetamineNet-1.2.0-linux-x64.tar.gz`. These self-contained archives hold an application folder. Extract the archive and run `AmphetamineNet.exe` on Windows or `./AmphetamineNet` on Linux from that folder.
+Each package has a corresponding `.sha256sum` file. For example, version `1.3.0` uses `AmphetamineNet-1.3.0-win-x64.zip` and `AmphetamineNet-1.3.0-linux-x64.tar.gz`. These self-contained archives hold an application folder. Extract the archive and run `AmphetamineNet.exe` on Windows or `./AmphetamineNet` on Linux from that folder.
 
 **macOS note:** DMGs are unsigned (no Apple Developer ID). On first launch, right-click the app
 → **Open** to bypass Gatekeeper's unidentified-developer warning.

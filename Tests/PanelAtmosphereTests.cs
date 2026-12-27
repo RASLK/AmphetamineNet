@@ -1,3 +1,4 @@
+using Avalonia;
 using AmphetamineNet.Services;
 using AmphetamineNet.Views;
 using Avalonia.Controls;
@@ -13,6 +14,72 @@ public sealed class PanelAtmosphereTests
 {
     public static IEnumerable<object[]> Themes => Appearance.Themes.Where(theme => theme != "system")
         .Select(theme => new object[] { theme });
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public Task WinterFirstFrameContainsTheLandscapeTextControlsAndShadow(int scale) =>
+        PanelTestSession.RunAsync(async () =>
+        {
+            using var test = new AgentSessionsTests.Fixture();
+            test.Main.Theme = "newyear";
+            test.Main.AnimationsEnabled = false;
+            var panel = new SessionPanel(test.Main, () => { }, () => { }) { ShowActivated = false };
+            try
+            {
+                panel.SetRenderScaling(scale);
+                panel.PrepareFlyout();
+                panel.AttachToTray(new PixelRect(450, 0, 80, 24), true);
+                CheckFrame(panel.DisplayRow);
+                panel.ShowAppearance(true);
+                CheckFrame(panel.ThemeChoices);
+                panel.ShowAppearance(false);
+                CheckFrame(panel.DisplayRow);
+            }
+            finally
+            {
+                panel.Close();
+                await test.Main.CloseAsync();
+            }
+
+            void CheckFrame(Control body)
+            {
+                using var image = Capture(panel);
+                // Visibility and layout can be correct even if the compositor
+                // stopped painting after a masked layer. Inspect the final pixels.
+                foreach (var control in new Control[] { panel.HeaderText, panel.HeaderArt, body })
+                {
+                    var origin = control.TranslatePoint(default, panel)!.Value;
+                    var size = control.Bounds.Size;
+                    var bright = 0;
+                    for (var y = (int)(origin.Y * scale); y < (origin.Y + size.Height) * scale; y++)
+                    {
+                        for (var x = (int)(origin.X * scale); x < (origin.X + size.Width) * scale; x++)
+                        {
+                            if (image.GetPixel(x, y) is { Red: > 170, Green: > 170, Blue: > 170 })
+                            {
+                                bright++;
+                            }
+                        }
+                    }
+                    Assert.True(bright > 30 * scale * scale, $"Missing {control.Name} in the winter frame.");
+                }
+                // Headless flattens the window onto black. Inspect the transparent
+                // shadow layer directly to catch tile seams and wrong source scaling.
+                var layer = Assert.Single(panel.FlyoutRoot.Children.OfType<FlyoutShadow>());
+                using var surface = new RenderTargetBitmap(PixelSize.FromSize(layer.Bounds.Size, scale),
+                    new Vector(96 * scale, 96 * scale));
+                surface.Render(layer);
+                using var png = new MemoryStream();
+                surface.Save(png, PngBitmapEncoderOptions.Default);
+                png.Position = 0;
+                using var shadow = SKBitmap.Decode(png);
+                var edge = shadow.GetPixel(10 * scale, image.Height / 2).Alpha;
+                Assert.InRange(edge, 5, 65);
+                Assert.True(shadow.GetPixel(2 * scale, image.Height / 2).Alpha < edge);
+                Assert.InRange(Math.Abs(edge - shadow.GetPixel(10 * scale, 40 * scale - 1).Alpha), 0, 3);
+            }
+        });
 
     [Theory]
     [MemberData(nameof(Themes))]
@@ -41,6 +108,25 @@ public sealed class PanelAtmosphereTests
                 }
             }
             Assert.True(sharpestStep <= 3, $"{theme}: channel step of {sharpestStep} under the controls.");
+
+            var deviation = 0;
+            foreach (var height in new[] { .34, .46, .58, .68, .78 })
+            {
+                var y = (int)(image.Height * height);
+                var left = image.GetPixel(image.Width / 8, y);
+                var right = image.GetPixel(image.Width * 7 / 8, y);
+                var midpoint = new SKColor((byte)((left.Red + right.Red) / 2),
+                    (byte)((left.Green + right.Green) / 2), (byte)((left.Blue + right.Blue) / 2));
+                deviation = Math.Max(deviation, Difference(midpoint, image.GetPixel(image.Width / 2, y)));
+            }
+            Assert.True(deviation >= 4, $"{theme}: the paper has only {deviation} levels of light variation beyond a linear wash.");
+
+            // Contours should be apparent near the header and footer as well as in the middle.
+            foreach (var firstRow in new[] { 156, 275, 435 })
+            {
+                var detailed = CountDetailedMarginRows(image, firstRow * 2, (firstRow + 90) * 2);
+                Assert.True(detailed >= 18, $"{theme}: only {detailed} rows with margin detail at y={firstRow}–{firstRow + 90}.");
+            }
         }
         finally
         {
@@ -93,6 +179,25 @@ public sealed class PanelAtmosphereTests
         rendered.Save(png, PngBitmapEncoderOptions.Default);
         png.Position = 0;
         return SKBitmap.Decode(png);
+    }
+
+    private static int CountDetailedMarginRows(SKBitmap image, int firstRow, int lastRow)
+    {
+        var detailed = 0;
+        for (var y = firstRow; y < lastRow; y++)
+        {
+            for (var x = 1; x < PanelSurround.EdgeWidth * 2; x++)
+            {
+                var opposite = image.Width - 1 - x;
+                if (Difference(image.GetPixel(x - 1, y), image.GetPixel(x, y)) >= 8 ||
+                    Difference(image.GetPixel(opposite + 1, y), image.GetPixel(opposite, y)) >= 8)
+                {
+                    detailed++;
+                    break;
+                }
+            }
+        }
+        return detailed;
     }
 
     private static int ChangedPixels(SKBitmap first, SKBitmap second, SKRectI? area = null, int threshold = 5)

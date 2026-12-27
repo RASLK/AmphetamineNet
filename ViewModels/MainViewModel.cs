@@ -21,9 +21,10 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     internal MainViewModel(IKeepAwakeProvider provider, AppSettings settings, TimeProvider clock, Action<Action> post)
     {
         _settings = settings;
-        _settings.Theme = Appearance.Normalize(settings.Theme);
         _clock = clock;
+        _post = post;
         _session = new AwakeSession(provider, clock, post);
+        LoadAppearance();
         _session.Changed += Refresh;
         _session.TimeChanged += RefreshCountdown;
         _session.PowerObserved += OnPowerObserved;
@@ -61,12 +62,14 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public int? CustomDurationMinutes => _settings.CustomDurationMinutes;
     internal string Theme
     {
-        get => _settings.Theme;
+        get => _scheduledTheme ?? _settings.Theme;
         set
         {
             var next = Appearance.Normalize(value);
-            if (!_session.IsClosing && next != _settings.Theme)
+            if (!_session.IsClosing && (AutomaticTheme || next != _settings.Theme))
             {
+                _settings.AutomaticTheme = false;
+                StopSchedule();
                 _settings.Theme = next;
                 SaveAppearance();
             }
@@ -108,11 +111,15 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     public bool IsBusy => _session.Busy || StartupBlocked;
     public bool IsPartial => _session.Partial;
     internal bool PendingLidRestore => _session.PendingLidRestore;
-    public bool CanCancel => _session.Phase is SessionPhase.Starting or SessionPhase.Updating && !_session.Cancelling;
+    public bool CanCancel => _session.Phase is SessionPhase.Starting or SessionPhase.Updating &&
+        !_session.EditingPower && !_session.Cancelling;
     internal string CancelText => Localization.T(IsSessionActive ? "panel.stop_pending" : "panel.cancel");
     public bool NeedsRecovery => _session.Phase == SessionPhase.Recovery;
     public bool CanRetry => !IsBusy && (IsPartial || NeedsRecovery || _session.Phase == SessionPhase.Failed);
     public bool CanStart => !_session.IsClosing && !IsBusy && !NeedsRecovery && !HasSession;
+    internal bool CanStop => !_session.IsClosing && !StartupBlocked && !_session.Cancelling &&
+        (_session.Phase is SessionPhase.Active or SessionPhase.Paused ||
+            _session.EditingPower && _session.Phase is SessionPhase.Starting or SessionPhase.Updating);
     public bool CanExtend => _session.CanExtend;
     public bool SupportsClosedLid => _session.SupportsClosedLid;
     public bool EffectiveDisplay => IsSessionActive && _session.Applied.DisplayAwake && !(_session.Lost && !SupportsClosedLid);
@@ -215,7 +222,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             if (IsPaused)
             {
                 var reason = Localization.T(_session.AwaitingPowerStatus ? "mode.unknown" : "mode.await_ac");
-                return _deadline is { } deadline
+                return _session.Deadline is { } deadline
                     ? $"{string.Format(Localization.T("mode.deadline"), TimeZoneInfo.ConvertTime(deadline, _clock.LocalTimeZone).ToString("g"))} · {reason}"
                     : reason;
             }
@@ -237,7 +244,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             {
                 var local = TimeZoneInfo.ConvertTime(end, _clock.LocalTimeZone);
                 var days = (local.Date - _clock.GetLocalNow().Date).Days;
-                parts.Add(_deadline.HasValue
+                parts.Add(_session.Deadline.HasValue
                     ? string.Format(Localization.T("mode.deadline"), local.ToString("g", System.Globalization.CultureInfo.CurrentUICulture))
                     : days > 1 ? local.ToString("g") :
                     string.Format(Localization.T(days == 1 ? "detail.tomorrow" : "detail.until"), local.ToString("t")));
@@ -373,7 +380,13 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
 
     private Task SelectAndStartAsync(int minutes, bool fromEditor)
     {
-        if (!CanChangeOptions || minutes is < 0 or > 1440)
+        if (minutes is < 0 or > 1440 || (!CanStart && !CanEditSessionTime))
+        {
+            return Task.CompletedTask;
+        }
+        var editing = HasSession;
+        var previous = CaptureForUndo();
+        if (editing && !_session.ChangeDuration(minutes))
         {
             return Task.CompletedTask;
         }
@@ -393,22 +406,32 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             OnPropertyChanged(nameof(SelectedDurationMinutes));
             OnPropertyChanged(nameof(CustomDurationMinutes));
         }
+        if (editing)
+        {
+            OfferUndo(previous);
+            return Task.CompletedTask;
+        }
         return StartAsync();
     }
 
     private Task StartAsync() => StartModeAsync();
 
     [RelayCommand]
-    private Task ToggleSessionAsync() => HasSession ? StopSessionAsync() : CanStart ? StartAsync() : Task.CompletedTask;
+    private Task ToggleSessionAsync() => CanStop ? StopSessionAsync() : CanStart ? StartAsync() : Task.CompletedTask;
 
     [RelayCommand]
-    private Task StopSessionAsync() => _session.StopAsync();
+    private Task StopSessionAsync() => CanStop ? _session.StopAsync() : Task.CompletedTask;
 
     [RelayCommand]
     private void Cancel() => _session.Cancel();
 
     [RelayCommand]
-    private void ExtendSession() => _session.Extend();
+    private void ExtendSession()
+    {
+        var previous = CaptureForUndo();
+        _session.Extend();
+        OfferUndo(previous);
+    }
 
     [RelayCommand]
     private Task KeepAppliedAsync()
@@ -440,13 +463,21 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         }
         if (NeedsRecovery)
         {
-            return StopSessionAsync();
+            return _session.StopAsync();
         }
-        return IsPartial ? _session.UpdateAsync(Requested) : StartModeAsync(_retryProfile, _process, _deadline);
+        if (_session.CanRetryPowerEdit)
+        {
+            return _session.RetryPowerEditAsync(Requested);
+        }
+        return IsPartial ? _session.UpdateAsync(Requested) : StartModeAsync(_retryProfile, _process, _deadline, _manualOnlyOnMains);
     }
 
     private void Refresh()
     {
+        if (_session.Phase is SessionPhase.Active or SessionPhase.Paused)
+        {
+            _deadline = _session.Deadline;
+        }
         if (_session.Phase == SessionPhase.Failed && _profile is not null)
         {
             // Retry belongs to the failed profile, but ordinary quick starts use the user's defaults.
@@ -474,6 +505,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(CanRetry));
         OnPropertyChanged(nameof(NeedsRecovery));
         OnPropertyChanged(nameof(CanStart));
+        OnPropertyChanged(nameof(CanStop));
         OnPropertyChanged(nameof(CanExtend));
         OnPropertyChanged(nameof(StatusText));
         OnPropertyChanged(nameof(DetailText));
@@ -526,7 +558,14 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
 
     public async Task<bool> CloseAsync()
     {
+        StopSchedule();
         var released = await _session.CloseAsync();
+        if (!released && AutomaticTheme && !_disposed)
+        {
+            // A failed restore returns control to the still-running menu.
+            ScheduleNextTheme();
+            AppearanceChanged?.Invoke();
+        }
         await _settingsWrite;
         return released;
     }
@@ -537,6 +576,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         {
             return;
         }
+        StopSchedule();
         _session.Changed -= Refresh;
         _session.TimeChanged -= RefreshCountdown;
         _session.PowerObserved -= OnPowerObserved;

@@ -73,6 +73,7 @@ internal sealed partial class OptionArt : Control
         new(6.1, 4.75, 0.52), new(10.7, 5.37, 0.49), new(8.9, 5.92, 0.55),
         new(5.2, 0.92, 0.44), new(6.3, 2.49, 0.54), new(5.7, 3.42, 0.43),
     ];
+    private static DrawingGroup? _stillSnow;
 
     private int _theme;
     private OptionKind _kind;
@@ -88,29 +89,33 @@ internal sealed partial class OptionArt : Control
         IsHitTestVisible = false;
     }
 
-    internal void Update(string theme, OptionKind kind, bool enabled, double hover, double phase, double? power = null)
+    internal void Update(string theme, OptionKind kind, bool enabled, double hover, double phase, double? power = null) =>
+        Update(ThemeIndex(theme), kind, enabled, hover, phase, power);
+
+    internal static int ThemeIndex(string theme) => theme switch
     {
-        var index = theme switch
-        {
-            "dark" => Dark,
-            "newyear" => NewYear,
-            "forest" => Forest,
-            "sunset" => Sunset,
-            "glass" => Glass,
-            "aurora" => Aurora,
-            "ocean" => Ocean,
-            "sakura" => Sakura,
-            "dunes" => Dunes,
-            "cosmos" => Cosmos,
-            "city" => City,
-            "rain" => Rain,
-            "koi" => Koi,
-            "vinyl" => Vinyl,
-            "rail" => Rail,
-            "balloon" => Balloon,
-            "ink" => InkWash,
-            _ => Light,
-        };
+        "dark" => Dark,
+        "newyear" => NewYear,
+        "forest" => Forest,
+        "sunset" => Sunset,
+        "glass" => Glass,
+        "aurora" => Aurora,
+        "ocean" => Ocean,
+        "sakura" => Sakura,
+        "dunes" => Dunes,
+        "cosmos" => Cosmos,
+        "city" => City,
+        "rain" => Rain,
+        "koi" => Koi,
+        "vinyl" => Vinyl,
+        "rail" => Rail,
+        "balloon" => Balloon,
+        "ink" => InkWash,
+        _ => Light,
+    };
+
+    internal void Update(int index, OptionKind kind, bool enabled, double hover, double phase, double? power = null)
+    {
         var amount = double.IsFinite(hover) ? Math.Clamp(hover, 0, 1) : 0;
         var progress = amount > 0 && double.IsFinite(phase) ? Math.Clamp(phase, 0, 1) : 0;
         var strength = power ?? (enabled ? 1 : 0);
@@ -301,31 +306,52 @@ internal sealed partial class OptionArt : Control
     private void DrawSnow(DrawingContext context)
     {
         using var strength = context.PushOpacity(0.69 + 0.31 * _power);
+        var travel = _hover * _phase;
+        if (travel == 0)
+        {
+            if (_stillSnow is null)
+            {
+                _stillSnow = new DrawingGroup();
+                using var snow = _stillSnow.Open();
+                PaintFlakes(snow, 0);
+            }
+
+            _stillSnow.Draw(context);
+            return;
+        }
+
+        PaintFlakes(context, travel);
+    }
+
+    private static void PaintFlakes(DrawingContext context, double travel)
+    {
+        var fall = 0.65 * Math.Sin(Math.PI * travel);
         foreach (var flake in Flakes)
         {
-            var spin = flake.Angle + _hover * (2.3 * _phase + 0.4 * _phase * Math.Sin(4.5 * _phase + flake.Angle));
+            var spin = flake.Angle + travel * (2.7 + 0.46 * Math.Sin(4.5 * travel + flake.Angle));
             var column = Math.Cos(spin) * flake.Orbit;
-            var row = Math.Sin(spin) * flake.Orbit * (0.87 + _hover * _phase * 0.11);
+            var row = Math.Sin(spin) * flake.Orbit * (0.87 + travel * 0.11) + fall;
             Dot(context, White, 22 + column, 17 + row, flake.Radius);
         }
     }
 
     private void DrawSleigh(DrawingContext context)
     {
-        var sway = 3.15 * _hover * _phase;
-        var climb = 3.7 - _hover * _phase * 3.4;
-        using var travel = context.PushTransform(Matrix.CreateTranslation(sway, climb));
-        Sleigh.Draw(context);
+        var travel = _hover * _phase;
+        DrawPose(context, Sleigh, new Point(20, 13), -0.07 * travel, 2.7 * travel, 3.7 - 3.4 * travel);
     }
 
     private void DrawCurrent(DrawingContext context, Palette palette)
     {
         if (_hover > 0)
         {
-            var point = new Point(20.7 + 7.6 * _phase, 37);
+            var motif = SwitchMotifs[_theme];
+            var point = new Point(20.7 + (7.6 + motif.Slide) * _phase, 36.6 + 0.18 * motif.Rise * _phase);
             using var strength = context.PushOpacity(_hover);
             context.DrawEllipse(palette.Glow, null, point, 4.1, 2.4);
-            context.DrawEllipse(palette.Sun, null, point, 1.75, 0.75);
+            using var drift = context.PushTransform(Matrix.CreateRotation(motif.Turn * _phase) *
+                Matrix.CreateScale(0.52, 0.24) * Matrix.CreateTranslation(point.X, point.Y));
+            context.DrawGeometry(null, palette.CableLight, SwitchGeometry(_theme));
         }
     }
 
@@ -409,6 +435,7 @@ internal sealed partial class OptionArt : Control
         public IBrush Shadow { get; } = Ink(edge & 0xFFFFFFu | 0x55000000u);
         public IBrush Accent { get; } = Ink(accent);
         public IBrush Sun { get; } = Ink(sun);
+        public IPen CableLight { get; } = Stroke(sun, 1.6);
         public IBrush Glow { get; } = OptionArt.Glow(accent & 0xFFFFFFu | 0x70000000u);
         public IBrush HoverGlow { get; } = OptionArt.Glow(rim & 0xFFFFFFu | 0x4C000000u);
     }

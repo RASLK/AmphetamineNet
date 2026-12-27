@@ -81,6 +81,20 @@
             <Setter Property="FontSize" Value="12" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         </Style>
+        <!-- Respond during the preview dwell. Only the landscape moves within
+             its clip. The icon, label, favorite and hit area stay in place. -->
+        <Style Selector="Window.motion Button.swatch Viewbox.theme-scene">
+            <Setter Property="RenderTransform" Value="scale(1)" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.22" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Window.motion Button.swatch:pointerover Viewbox.theme-scene,
+                         Window.motion Button.swatch:focus-visible Viewbox.theme-scene">
+            <Setter Property="RenderTransform" Value="scale(1.055)" />
+        </Style>
         <Style Selector="Button.swatch.selected">
             <Setter Property="BorderBrush" Value="{DynamicResource PanelAccent}" />
         </Style>
@@ -315,8 +329,48 @@
                 </Border>
                 <TextBlock x:Name="PersonalTitle" IsVisible="False" FontFeatures="tnum" FontWeight="SemiBold"
                            TextWrapping="Wrap" FontSize="13" Foreground="{DynamicResource PanelInk}" Margin="1,2,0,0" />
+                <StackPanel x:Name="SessionActions" Spacing="8">
+                    <Grid x:Name="ActiveActions" ColumnDefinitions="*,Auto,Auto">
+                        <UniformGrid Rows="1" ColumnSpacing="8">
+                            <Button x:Name="ExtendSession" Classes="panel primary">
+                                <TextBlock x:Name="ExtendText" TextWrapping="Wrap" TextAlignment="Center" />
+                            </Button>
+                            <Button x:Name="StopSession" Classes="panel">
+                                <TextBlock x:Name="StopText" TextWrapping="Wrap" TextAlignment="Center" />
+                            </Button>
+                        </UniformGrid>
+                        <Button x:Name="SwitchDuration" Grid.Column="1" Width="74" Classes="panel" Margin="8,0,0,0">
+                            <Grid>
+                                <Path x:Name="SwitchInfinity" Classes="icon" Width="23" Height="14"
+                                      Stroke="{DynamicResource PanelInk}" StrokeThickness="2"
+                                      Data="M 11,7 C 15,0 21,0 21,7 C 21,14 15,14 11,7 C 7,0 1,0 1,7 C 1,14 7,14 11,7 Z" />
+                                <TextBlock x:Name="SwitchDurationText" TextWrapping="Wrap" TextAlignment="Center" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="RestartTimer" Grid.Column="2" MinWidth="44" Classes="panel" Margin="8,0,0,0">
+                            <Grid>
+                                <Path x:Name="EditTimeIcon" Classes="icon" Data="M2 16 L3 11.5 L13 1.5 Q14 .5 15 1.5 L16.5 3 Q17.5 4 16.5 5 L6.5 15 Z M11 3.5 L14.5 7 M10 16 H17" />
+                                <TextBlock x:Name="CloseEditorLabel" IsVisible="False" Margin="7,0" />
+                            </Grid>
+                        </Button>
+                    </Grid>
+                    <TextBlock x:Name="RemainingProtection" Classes="hint" IsVisible="False"
+                               HorizontalAlignment="Center" TextAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+                    <UniformGrid Rows="1" ColumnSpacing="8" x:Name="RetryActions">
+                        <Button x:Name="RetrySession" Classes="panel primary">
+                            <TextBlock x:Name="RetryText" TextWrapping="Wrap" TextAlignment="Center" />
+                        </Button>
+                        <Button x:Name="KeepApplied" Classes="panel">
+                            <TextBlock x:Name="KeepAppliedText" TextWrapping="Wrap" TextAlignment="Center" />
+                        </Button>
+                    </UniformGrid>
+                    <Button x:Name="CancelSession" Classes="panel primary">
+                        <TextBlock x:Name="CancelText" TextWrapping="Wrap" TextAlignment="Center" />
+                    </Button>
+                </StackPanel>
+
                 <Border x:Name="ModeBar" Background="{DynamicResource PanelSecondary}" CornerRadius="13" Padding="3">
-                    <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="2">
+                    <Grid x:Name="ModeGrid" ColumnDefinitions="*,*,*,*" ColumnSpacing="2">
                         <Button x:Name="DurationMode" Classes="panel mode current">
                             <StackPanel Spacing="5">
                                 <Path Classes="icon" Data="M9 3 A7 7 0 1 1 8.999,3 M9 6 V10 L12 12 M7 0 H11 M14 4 L16 2" />
@@ -391,58 +445,18 @@
                             <TextBlock x:Name="CustomDurationText" TextWrapping="Wrap" TextAlignment="Center" />
                         </Button>
                         <Button x:Name="More" Grid.Column="2" Classes="panel quiet" MaxWidth="112">
-                            <StackPanel Orientation="Horizontal" Spacing="7">
-                                <TextBlock x:Name="MoreText" VerticalAlignment="Center" />
-                                <Path x:Name="Chevron" Classes="icon" Stroke="{DynamicResource PanelAccent}"
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="7">
+                                <TextBlock x:Name="MoreText" VerticalAlignment="Center"
+                                           TextWrapping="Wrap" TextAlignment="Center" />
+                                <Path x:Name="Chevron" Grid.Column="1" Classes="icon" Stroke="{DynamicResource PanelAccent}"
                                       Width="10" Height="7" Data="M1 1 L6 6 L11 1" />
-                            </StackPanel>
-                        </Button>
-                    </Grid>
-                </StackPanel>
-
-                <StackPanel x:Name="SessionActions" Spacing="8">
-                    <Grid x:Name="ActiveActions" ColumnDefinitions="*,Auto,Auto">
-                        <UniformGrid Rows="1" ColumnSpacing="8">
-                            <Button x:Name="ExtendSession" Classes="panel primary">
-                                <TextBlock x:Name="ExtendText" TextWrapping="Wrap" TextAlignment="Center" />
-                            </Button>
-                            <Button x:Name="StopSession" Classes="panel">
-                                <TextBlock x:Name="StopText" TextWrapping="Wrap" TextAlignment="Center" />
-                            </Button>
-                        </UniformGrid>
-                        <Button x:Name="SwitchDuration" Grid.Column="1" Width="84" Classes="panel" Margin="8,0,0,0">
-                            <Grid>
-                                <Path x:Name="SwitchInfinity" Classes="icon" Width="23" Height="14"
-                                      Stroke="{DynamicResource PanelInk}" StrokeThickness="2"
-                                      Data="M 11,7 C 15,0 21,0 21,7 C 21,14 15,14 11,7 C 7,0 1,0 1,7 C 1,14 7,14 11,7 Z" />
-                                <TextBlock x:Name="SwitchDurationText" TextWrapping="Wrap" TextAlignment="Center" />
                             </Grid>
                         </Button>
-                        <Button x:Name="RestartTimer" Grid.Column="2" Width="44" Classes="panel" Margin="8,0,0,0">
-                            <Path Classes="icon" Data="M2 7 A7 7 0 1 1 2.5 13 M2 2 V7 H7 M9 5 V10 L12 12" />
-                        </Button>
                     </Grid>
-                    <UniformGrid Rows="1" ColumnSpacing="8" x:Name="RetryActions">
-                        <Button x:Name="RetrySession" Classes="panel primary">
-                            <TextBlock x:Name="RetryText" TextWrapping="Wrap" TextAlignment="Center" />
-                        </Button>
-                        <Button x:Name="KeepApplied" Classes="panel">
-                            <TextBlock x:Name="KeepAppliedText" TextWrapping="Wrap" TextAlignment="Center" />
-                        </Button>
-                    </UniformGrid>
-                    <Button x:Name="CancelSession" Classes="panel primary">
-                        <TextBlock x:Name="CancelText" TextWrapping="Wrap" TextAlignment="Center" />
-                    </Button>
                 </StackPanel>
 
                 <StackPanel x:Name="Options" Spacing="5">
                     <Border Classes="divider" Margin="0,0,0,4" />
-                    <Grid x:Name="SystemRow" ColumnDefinitions="44,*,Auto" ColumnSpacing="9" MinHeight="32">
-                        <Path Classes="icon" Data="M 2,3 L 16,3 L 16,13 L 2,13 Z M 0,16 L 18,16" />
-                        <TextBlock x:Name="SystemLabel" Grid.Column="1" TextWrapping="Wrap" VerticalAlignment="Center" />
-                        <TextBlock x:Name="SystemStatus" Grid.Column="2" TextWrapping="Wrap" MaxWidth="120"
-                                   Foreground="{DynamicResource PanelAccent}" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" />
-                    </Grid>
                     <Grid x:Name="DisplayRow" Classes="option" ColumnDefinitions="44,*,Auto" ColumnSpacing="9" MinHeight="55">
                         <Border Classes="row-fill" Grid.ColumnSpan="3" Margin="-5,0" IsHitTestVisible="False" />
                         <local:OptionArt x:Name="DisplayArt" Width="44" Height="40" IsHitTestVisible="False" />
@@ -480,39 +494,50 @@
                     </Grid>
                 </StackPanel>
 
-                <Button x:Name="Compact" Classes="panel quiet" IsVisible="False">
-                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                        <Path Classes="icon" Width="16" Height="15" Stroke="{DynamicResource PanelAccent}"
-                              Data="M1 1 H19 V16 H1 Z M10 8 H16 V13 H10 Z"/>
-                        <TextBlock x:Name="CompactText" Grid.Column="1" TextWrapping="Wrap" TextAlignment="Center" />
-                    </Grid>
-                </Button>
+                <Grid x:Name="SessionTools" ColumnDefinitions="*,Auto" IsVisible="False">
+                    <Border x:Name="UndoBar" IsVisible="False" CornerRadius="11" Background="{DynamicResource PanelSecondary}">
+                        <Grid ColumnDefinitions="*,Auto" Margin="12,0,2,0">
+                            <TextBlock x:Name="UndoMessage" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="13"
+                                       AutomationProperties.LiveSetting="Polite" />
+                            <Button x:Name="UndoTime" Grid.Column="1" Classes="panel quiet" Padding="12,4" />
+                        </Grid>
+                    </Border>
+                    <Button x:Name="Compact" Grid.Column="1" MinWidth="44" Classes="panel quiet" IsVisible="False">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                            <Path Classes="icon" Width="16" Height="15" Stroke="{DynamicResource PanelAccent}"
+                                  Data="M1 1 H19 V16 H1 Z M10 8 H16 V13 H10 Z"/>
+                            <TextBlock x:Name="CompactText" Grid.Column="1" TextWrapping="Wrap" TextAlignment="Center" />
+                        </Grid>
+                    </Button>
+                </Grid>
                 <StackPanel x:Name="AppearancePage" Spacing="8" IsVisible="False">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                        <TextBlock x:Name="AppearanceHeading" FontWeight="SemiBold" FontSize="17"
-                                   VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <ContentControl x:Name="PersonalizationNavigation" HorizontalContentAlignment="Stretch" />
                         <Button x:Name="AppearanceDone" Grid.Column="1" Classes="panel primary" Padding="14,8" />
                     </Grid>
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Height="45">
-                        <Button x:Name="SystemTheme" Padding="5,4" />
-                        <Border x:Name="ThemePager" Grid.Column="1" Background="{DynamicResource PanelSecondary}" CornerRadius="10">
-                            <Grid ColumnDefinitions="Auto,54,Auto">
-                                <Button x:Name="ThemePreviousPage" Classes="panel quiet theme-page" AutomationProperties.AcceleratorKey="Page Up">
-                                    <Path Classes="icon" Width="8" Height="12" Data="M7 1 L2 6 L7 11" />
-                                </Button>
-                                <TextBlock x:Name="ThemePageIndicator" Grid.Column="1"
-                                           TextAlignment="Center" VerticalAlignment="Center"
-                                           FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource PanelMuted}"
-                                           AutomationProperties.LiveSetting="Polite" />
-                                <Button x:Name="ThemeNextPage" Grid.Column="2" Classes="panel quiet theme-page" AutomationProperties.AcceleratorKey="Page Down">
-                                    <Path Classes="icon" Width="8" Height="12" Data="M2 1 L7 6 L2 11" />
-                                </Button>
-                            </Grid>
-                        </Border>
-                    </Grid>
-                    <Grid ClipToBounds="True">
-                        <Grid x:Name="ThemeChoices" ColumnDefinitions="*,*,*" RowDefinitions="76,76" ColumnSpacing="8" RowSpacing="7" />
-                    </Grid>
+                    <StackPanel x:Name="ThemeGallery" Spacing="8">
+                        <Grid x:Name="ThemeToolbar" ColumnDefinitions="*,Auto" ColumnSpacing="8" Height="45">
+                            <local:ChoiceButton x:Name="SystemTheme" Padding="5,4" />
+                            <Border x:Name="ThemePager" Grid.Column="1" Background="{DynamicResource PanelSecondary}" CornerRadius="10">
+                                <Grid ColumnDefinitions="Auto,54,Auto">
+                                    <Button x:Name="ThemePreviousPage" Classes="panel quiet theme-page" AutomationProperties.AcceleratorKey="Page Up">
+                                        <Path Classes="icon" Width="8" Height="12" Data="M7 1 L2 6 L7 11" />
+                                    </Button>
+                                    <TextBlock x:Name="ThemePageIndicator" Grid.Column="1"
+                                               TextAlignment="Center" VerticalAlignment="Center"
+                                               FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource PanelMuted}"
+                                               AutomationProperties.LiveSetting="Polite" />
+                                    <Button x:Name="ThemeNextPage" Grid.Column="2" Classes="panel quiet theme-page" AutomationProperties.AcceleratorKey="Page Down">
+                                        <Path Classes="icon" Width="8" Height="12" Data="M2 1 L7 6 L2 11" />
+                                    </Button>
+                                </Grid>
+                            </Border>
+                        </Grid>
+                        <Grid ClipToBounds="True">
+                            <Grid x:Name="ThemeChoices" Background="Transparent" ColumnDefinitions="*,*,*" RowDefinitions="76,76" ColumnSpacing="8" RowSpacing="7" />
+                        </Grid>
+                    </StackPanel>
+                    <ContentControl x:Name="PersonalizationOptions" IsVisible="False" HorizontalContentAlignment="Stretch" />
                     <Grid x:Name="MotionRow" Classes="option" ColumnDefinitions="*,Auto" ColumnSpacing="12" MinHeight="48">
                         <Border Classes="row-fill" Grid.ColumnSpan="2" Margin="-5,0" IsHitTestVisible="False" />
                         <Label x:Name="MotionLabel" Padding="0" VerticalAlignment="Center">
@@ -540,7 +565,7 @@
     <!-- Keep navigation reachable while a long job name or an editor scrolls. -->
     <StackPanel x:Name="Footer" Grid.Row="1" Margin="20,0,20,15" Spacing="6">
         <Border Classes="divider" />
-        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="3">
+        <Grid x:Name="FooterActions" ColumnDefinitions="Auto,*,*,Auto" ColumnSpacing="3">
             <!-- Keep stars and bright record grooves visible at the rim, clear of the text. -->
             <Border Grid.ColumnSpan="4" Margin="-5,0" CornerRadius="12" IsHitTestVisible="False"
                     Background="{DynamicResource PanelPaper}" Opacity="0.84" />
@@ -552,7 +577,7 @@
                     <TextBlock x:Name="AppearanceText" Grid.Column="1" TextWrapping="Wrap" TextAlignment="Center" />
                 </Grid>
             </Button>
-            <Button x:Name="PreferencesButton" Grid.Column="2" Classes="panel quiet" Padding="5,6" MaxWidth="105">
+            <Button x:Name="PreferencesButton" Grid.Column="2" Classes="panel quiet" Padding="5,6" MaxWidth="145">
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5">
                     <Path Classes="icon" Width="16" Height="16" Stroke="{DynamicResource PanelAccent}"
                           Data="M9,1 H15 L15.6,4.2 L17.5,5.3 L20.6,4.2 L23,8.4 L20.5,10.6 V13.4 L23,15.6 L20.6,19.8 L17.5,18.7 L15.6,19.8 L15,23 H9 L8.4,19.8 L6.5,18.7 L3.4,19.8 L1,15.6 L3.5,13.4 V10.6 L1,8.4 L3.4,4.2 L6.5,5.3 L8.4,4.2 Z M15.5,12 A3.5,3.5 0 1 0 8.5,12 A3.5,3.5 0 1 0 15.5,12 Z" />
@@ -560,7 +585,7 @@
                 </Grid>
             </Button>
             <Button x:Name="ExitApplication" Grid.Column="3" Classes="panel quiet" Padding="5,6" MaxWidth="76">
-                <TextBlock x:Name="ExitText" TextWrapping="Wrap" TextAlignment="Center" Foreground="{DynamicResource PanelInk}" />
+                <TextBlock x:Name="ExitText" TextWrapping="Wrap" TextAlignment="Center" Foreground="{DynamicResource PanelMuted}" />
             </Button>
         </Grid>
     </StackPanel>

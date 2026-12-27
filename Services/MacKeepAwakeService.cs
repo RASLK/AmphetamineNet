@@ -10,6 +10,7 @@ public sealed class MacKeepAwakeService : IKeepAwakeProvider, IAwakeStatusSource
     private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(30);
     private readonly object _gate = new();
     private readonly IMacPowerBackend _power;
+    private readonly Lazy<bool> _supportsClosedLid;
     private readonly TimeProvider _clock;
     private readonly IMacSleepRecoveryJournal _journal;
     private uint? _idleAssertion;
@@ -29,11 +30,12 @@ public sealed class MacKeepAwakeService : IKeepAwakeProvider, IAwakeStatusSource
     internal MacKeepAwakeService(IMacPowerBackend power, TimeProvider clock, IMacSleepRecoveryJournal journal)
     {
         _power = power;
+        _supportsClosedLid = new(() => power.IsSupported && power.ReadLidClosed().HasValue);
         _clock = clock;
         _journal = journal;
     }
 
-    public bool SupportsClosedLid => _power.IsSupported;
+    public bool SupportsClosedLid => _supportsClosedLid.Value;
     public bool IsProtectionLost => _protectionLost || _pendingClosedLidRestore;
     public bool HasPendingClosedLidRestore => _pendingClosedLidRestore;
     public event EventHandler? ProtectionLost;
@@ -46,7 +48,7 @@ public sealed class MacKeepAwakeService : IKeepAwakeProvider, IAwakeStatusSource
     internal AppliedAwakeOptions Apply(AwakeOptions options, CancellationToken cancellationToken,
         bool allowAuthorization, bool retryClosedLid)
     {
-        if (!SupportsClosedLid)
+        if (!_power.IsSupported)
         {
             throw new PlatformNotSupportedException("macOS power assertions are unavailable.");
         }
@@ -71,7 +73,7 @@ public sealed class MacKeepAwakeService : IKeepAwakeProvider, IAwakeStatusSource
 
             cancellationToken.ThrowIfCancellationRequested();
             var closedLid = false;
-            if (options.AllowClosedLid)
+            if (options.AllowClosedLid && SupportsClosedLid)
             {
                 // The heartbeat owns the live lid request. A display-only update must not
                 // turn a transient sleep-state read into a teardown of that request.
@@ -112,7 +114,7 @@ public sealed class MacKeepAwakeService : IKeepAwakeProvider, IAwakeStatusSource
         lock (_gate)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!SupportsClosedLid || _disposed || _restoreSleepSetting)
+            if (!_power.IsSupported || _disposed || _restoreSleepSetting)
             {
                 return MacSleepRecoveryStatus.None;
             }
@@ -150,7 +152,7 @@ public sealed class MacKeepAwakeService : IKeepAwakeProvider, IAwakeStatusSource
     private MacSleepRecoveryStatus CheckSleepRecoveryCore(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!SupportsClosedLid || _disposed || _restoreSleepSetting)
+        if (!_power.IsSupported || _disposed || _restoreSleepSetting)
         {
             return MacSleepRecoveryStatus.None;
         }

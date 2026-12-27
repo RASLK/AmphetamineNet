@@ -8,6 +8,8 @@ internal sealed class TrayPower(Func<bool?> read) : IThreadPoolWorkItem
     private bool _reading;
     private bool _onBattery;
 
+    internal bool IsCachedThrough(double now) => now < _nextRead && !Volatile.Read(ref _reading);
+
     internal bool IsOnBattery(double now)
     {
         if (now >= _nextRead && !Volatile.Read(ref _reading))

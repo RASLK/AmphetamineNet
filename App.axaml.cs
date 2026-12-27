@@ -75,9 +75,11 @@ public partial class App : Application
                 {
                     // Finish initial styling and text layout before the first clickable image.
                     _macTray = new TrayViewModel(_main);
-                    _macAnimator = new TrayAnimator(_main, frame => _statusItem.ShowFrame(frame, _main.MotionEnabled), native: true);
                     var panel = CreatePanel();
                     panel.PrepareFlyout();
+                    // Construction publishes the first clickable tray frame synchronously.
+                    _macAnimator = new TrayAnimator(_main, frame => _statusItem.ShowFrame(frame, _main.MotionEnabled), native: true);
+                    panel.TrayAnimation = _macAnimator;
                     _statusItem.HoverChanged += _macAnimator.SetHovered;
                     UpdateQuickAction();
                     _main.MenuChanged += UpdateStatusItem;
@@ -301,21 +303,33 @@ public partial class App : Application
             _pendingTrayClick = AwaitTrayButton(item.GetBounds, bounds =>
             {
                 _pendingTrayClick = null;
-                if (bounds.HasValue)
+                if (!_exiting && _main is not null && _custom is null)
                 {
-                    ToggleFlyout(bounds.Value);
-                }
-                else
-                {
-                    ShowPanel();
+                    ResumeTrayClick(_panel, bounds, OpenTrayFlyout);
                 }
             });
             return;
         }
 
+        OpenTrayFlyout(anchor);
+    }
+
+    internal static void ResumeTrayClick(SessionPanel? current, PixelRect? bounds, Action<PixelRect> open)
+    {
+        // A pinned mini panel should expand just like an immediate click. Do not
+        // move a full panel opened by another command during the short wait.
+        if (current is not { IsVisible: true, IsPinned: false })
+        {
+            open(bounds ?? default);
+        }
+    }
+
+    private void OpenTrayFlyout(PixelRect anchor)
+    {
+        _main!.RefreshScheduledTheme();
         var panel = SelectFlyout(_panel, _desktop?.MainWindow, CreatePanel);
         panel.AttachToTray(anchor, _statusItem is not null);
-        if (_statusItem is not null)
+        if (_statusItem is not null && anchor.Width > 0)
         {
             panel.FollowTrayLayout(_statusItem.GetBounds);
         }
@@ -327,12 +341,13 @@ public partial class App : Application
 
     internal static IDisposable AwaitTrayButton(Func<PixelRect?> read, Action<PixelRect?> complete)
     {
-        var started = Stopwatch.GetTimestamp();
-        return Avalonia.Threading.DispatcherTimer.Run(() =>
+        // Pointer actions normally include the click position even before layout.
+        // Allow three UI frames for a keyboard action without a settled button.
+        var attempts = 0;
+        return DispatcherTimer.Run(() =>
         {
             var bounds = read();
-            // Bound the retry to startup. If no host appears, use the regular window.
-            if (bounds is null && Stopwatch.GetElapsedTime(started).TotalSeconds < 1)
+            if (bounds is null && ++attempts < 3)
             {
                 return true;
             }
@@ -437,7 +452,7 @@ public partial class App : Application
 
     private async void PromptCustomDuration()
     {
-        if (_exiting || _main is null || _main.IsBusy || _main.NeedsRecovery)
+        if (_exiting || _main is null || !(_main.CanStart || _main.CanEditSessionTime))
         {
             return;
         }
@@ -450,7 +465,7 @@ public partial class App : Application
         MacAppActivation.ActivateForAdminPrompt();
         try
         {
-            var dialog = new CustomDurationWindow(_main.CustomDurationMinutes);
+            var dialog = CustomDurationWindow.ForSession(_main);
             PanelTheme.Apply(dialog, _main.Theme, _main.MotionEnabled);
             _custom = dialog;
             if ((_desktop?.MainWindow as SessionPanel ?? _panel) is { IsVisible: true } owner)
@@ -466,10 +481,7 @@ public partial class App : Application
             }
             _custom = null;
             ReturnToMenuBar();
-            if (!_exiting && dialog.ResultMinutes is { } minutes)
-            {
-                await _main.SetCustomDurationAndStartAsync(minutes);
-            }
+            await dialog.Submission;
         }
         catch (Exception ex)
         {

@@ -1,4 +1,7 @@
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Layout;
+using Avalonia.VisualTree;
 
 namespace AmphetamineNet.Views;
 
@@ -6,7 +9,7 @@ internal sealed partial class SessionPanel
 {
     private OptionMotion[] _optionArt = [];
 
-    private string SceneTheme => _main.Theme == "system" ? TrayAnimator.SystemTheme : _main.Theme;
+    private string SceneTheme => DisplayTheme == "system" ? TrayAnimator.SystemTheme : DisplayTheme;
 
     private void InitializeOptionArt()
     {
@@ -48,8 +51,9 @@ internal sealed partial class SessionPanel
     private void UpdateSurround()
     {
         var theme = SceneTheme;
-        Surround.IsVisible = Air.IsVisible = Rim.IsVisible = !_compact;
-        Surround.SetTheme(theme, AppearancePage.IsVisible);
+        Surround.IsVisible = Rim.IsVisible = !_compact;
+        Air.IsVisible = !_compact && _main.ThemeIntensity != 0;
+        Surround.SetTheme(theme, AppearancePage.IsVisible && _main.ThemeIntensity != 2);
         Air.SetTheme(theme);
         Rim.SetTheme(theme);
         foreach (var art in _optionArt)
@@ -58,11 +62,24 @@ internal sealed partial class SessionPanel
         }
     }
 
+    private void ApplyIntensity()
+    {
+        _appliedIntensity = _main.ThemeIntensity;
+        var calm = _appliedIntensity == 0;
+        var vivid = _appliedIntensity == 2;
+        HeaderArt.Opacity = calm ? .56 : 1;
+        Surround.Opacity = calm ? .28 : 1;
+        Rim.Opacity = calm ? .42 : 1;
+        Rim.Height = vivid ? 40 : 26;
+        Air.Opacity = vivid ? 1 : .72;
+    }
+
     private void ResetOptions()
     {
+        var theme = SceneTheme;
         foreach (var art in _optionArt)
         {
-            art.Reset(SceneTheme);
+            art.Reset(theme);
         }
     }
 
@@ -86,30 +103,74 @@ internal sealed partial class SessionPanel
 
     private void AnimateOptions(double seconds)
     {
-        var moving = OptionsMoving;
+        string? theme = null;
+        var moving = false;
         foreach (var art in _optionArt)
         {
-            art.Animate(SceneTheme, seconds);
+            if (art.Moving)
+            {
+                art.Animate(theme ??= SceneTheme, seconds);
+                moving |= art.Moving;
+            }
         }
-        if (moving && !OptionsMoving)
+        if (theme is not null && !moving)
         {
             UpdateClock();
         }
     }
 
-    // Both directions use the same poses. The finite motion stops at either end,
-    // and only the artwork moves so its row remains a fixed hit target.
-    internal sealed class OptionMotion(OptionKind kind, OptionArt art, ToggleSwitch toggle)
+    internal sealed class OptionMotion
     {
+        private readonly OptionKind _kind;
+        private readonly OptionArt _art;
+        private readonly ToggleSwitch _toggle;
+        private readonly OptionArt.SwitchMark _mark = new();
+        private string? _theme;
+        private int _themeIndex;
         private bool _inside;
-        private double _hover;
-        private double _phase;
-        private double _power = Target(toggle.IsChecked == true);
+        private MotionTrack _hover;
+        private MotionTrack _phase;
+        private MotionTrack _power;
         private double _lastTick;
 
-        private double HoverTarget => Target(_inside);
-        private double PowerTarget => Target(toggle.IsChecked == true);
-        internal bool Moving => _hover != HoverTarget || _phase != HoverTarget || _power != PowerTarget;
+        internal OptionMotion(OptionKind kind, OptionArt art, ToggleSwitch toggle)
+        {
+            _kind = kind;
+            _art = art;
+            _toggle = toggle;
+            _power = new MotionTrack(PowerTarget);
+            toggle.TemplateApplied += InstallSwitchMark;
+        }
+
+        private double PowerTarget => Target(_toggle.IsChecked == true);
+        internal bool Moving => _hover.Moving || _phase.Moving || _power.Moving;
+
+        private void InstallSwitchMark(object? sender, TemplateAppliedEventArgs e)
+        {
+            if (_mark.Parent is Grid previous)
+            {
+                previous.Children.Remove(_mark);
+            }
+
+            // Avalonia Fluent draws its two state backgrounds before the draggable thumb.
+            // Paint within that same cell so the native thumb and focus outline stay legible.
+            if (e.NameScope.Find<Border>("SwitchKnobBounds") is not { } track ||
+                e.NameScope.Find<Canvas>("PART_SwitchKnob") is not { } knob ||
+                e.NameScope.Find<Panel>("PART_MovingKnobs") is not { } movingKnobs ||
+                e.NameScope.Find<Control>("SwitchKnobOn") is not { } thumb ||
+                track.GetVisualParent() is not Grid grid || knob.GetVisualParent() != grid)
+            {
+                _mark.SetThumb(null, null);
+                return;
+            }
+
+            // Fluent top-aligns the track group, even when the switch has a taller tap target.
+            grid.VerticalAlignment = VerticalAlignment.Center;
+            _mark.SetThumb(movingKnobs, thumb);
+            Grid.SetRow(_mark, Grid.GetRow(track));
+            Grid.SetColumn(_mark, Grid.GetColumn(track));
+            grid.Children.Insert(grid.Children.IndexOf(knob), _mark);
+        }
 
         internal void Aim(bool inside, double seconds)
         {
@@ -119,6 +180,8 @@ internal sealed partial class SessionPanel
             }
 
             _inside = inside;
+            _hover.Aim(Target(inside), inside ? 0.20 : 0.27);
+            _phase.Aim(Target(inside), inside ? 0.86 : 0.34);
             _lastTick = seconds;
         }
 
@@ -131,11 +194,21 @@ internal sealed partial class SessionPanel
             }
 
             _lastTick = seconds;
+            _power.Aim(PowerTarget, 0.20);
             Draw(theme);
         }
 
-        internal void Draw(string theme) =>
-            art.Update(theme, kind, toggle.IsChecked == true, Ease(_hover), Ease(_phase), Ease(_power));
+        internal void Draw(string theme)
+        {
+            if (_theme != theme)
+            {
+                _themeIndex = OptionArt.ThemeIndex(theme);
+                _theme = theme;
+            }
+
+            _art.Update(_themeIndex, _kind, _toggle.IsChecked == true, _hover.Value, _phase.Value, _power.Value);
+            _mark.Update(_themeIndex, _hover.Value, _phase.Value, _power.Value);
+        }
 
         internal void Animate(string theme, double seconds)
         {
@@ -143,7 +216,7 @@ internal sealed partial class SessionPanel
             {
                 return;
             }
-            if (!art.IsEffectivelyVisible)
+            if (!_art.IsEffectivelyVisible)
             {
                 Reset(theme);
                 return;
@@ -152,25 +225,64 @@ internal sealed partial class SessionPanel
             // A busy UI may miss frames. Resume the transition without skipping over its pose.
             var delta = Math.Clamp(seconds - _lastTick, 0, 0.05);
             _lastTick = seconds;
-            _hover = Approach(_hover, HoverTarget, delta * (_inside ? 5 : 3.8));
-            _phase = Approach(_phase, HoverTarget, delta * (_inside ? 1.15 : 3.8));
-            _power = Approach(_power, PowerTarget, delta * 6);
+            _hover.Advance(delta);
+            _phase.Advance(delta);
+            _power.Advance(delta);
             Draw(theme);
         }
 
         internal void Reset(string theme)
         {
             _inside = false;
-            _hover = _phase = 0;
-            _power = PowerTarget;
+            _hover = _phase = default;
+            _power = new MotionTrack(PowerTarget);
             Draw(theme);
         }
 
         private static double Target(bool active) => active ? 1 : 0;
 
-        private static double Ease(double amount) => amount * amount * (3 - 2 * amount);
+        private struct MotionTrack(double value)
+        {
+            private double _from = value;
+            private double _target = value;
+            private double _elapsed;
+            private double _duration;
 
-        private static double Approach(double current, double target, double delta) =>
-            current < target ? Math.Min(target, current + delta) : Math.Max(target, current - delta);
+            internal double Value { get; private set; } = value;
+            internal bool Moving => Value != _target;
+
+            internal void Aim(double target, double duration)
+            {
+                if (_target == target)
+                {
+                    return;
+                }
+
+                // Retarget from the last drawn pose, with a soft start in the new direction.
+                _from = Value;
+                _target = target;
+                _elapsed = 0;
+                _duration = duration * (0.55 + 0.45 * Math.Abs(target - _from));
+            }
+
+            internal void Advance(double delta)
+            {
+                if (!Moving || delta == 0)
+                {
+                    return;
+                }
+
+                _elapsed += delta;
+                if (_elapsed >= _duration)
+                {
+                    Value = _target;
+                    return;
+                }
+
+                var progress = _elapsed / _duration;
+                var eased = progress * progress * (3 - 2 * progress);
+                Value = _from + (_target - _from) * eased;
+            }
+        }
     }
 }

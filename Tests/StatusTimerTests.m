@@ -78,8 +78,17 @@ static int32_t QuickClick(void)
 
 static NSEvent *ClickEvent(NSEventType type, NSEventModifierFlags modifiers)
 {
-    return [NSEvent mouseEventWithType:type location:NSZeroPoint modifierFlags:modifiers timestamp:0
+    NSRect frame = NSScreen.screens.firstObject.frame;
+    NSPoint middle = NSMakePoint(NSMidX(frame), NSMidY(frame));
+    return [NSEvent mouseEventWithType:type location:middle modifierFlags:modifiers timestamp:0
                         windowNumber:0 context:nil eventNumber:0 clickCount:1 pressure:0];
+}
+
+static int AnchoredClicks;
+static void AnchoredClick(int32_t x, int32_t y, int32_t width, int32_t height)
+{
+    Require(x == 114 && y == 0 && width == 1 && height > 0, @"", "early click lost its global coordinates");
+    AnchoredClicks++;
 }
 
 static void VerifyAnchors(AmphetamineStatusItem *host)
@@ -95,8 +104,22 @@ static void VerifyAnchors(AmphetamineStatusItem *host)
     Require(IsMenuBarRect(NSMakeRect(-151, 1229, 98, 25), secondary, 24), @"", "offset monitor tray was rejected");
     Require(!IsMenuBarRect(NSMakeRect(-151, 1229, 98, 25), primary, 24), @"", "wrong monitor was accepted");
     int32_t x, y, width, height;
+    NSRect click = MenuBarClickRect(NSMakePoint(-100.4, 1244), secondary, 26);
+    WriteMenuAnchor(click, NSMaxY(primary), &x, &y, &width, &height);
+    Require(x == -101 && y == -80 && width == 1 && height == 26, @"", "lost early click on secondary screen");
+    Require(NSIsEmptyRect(MenuBarClickRect(NSMakePoint(-100, 1244), primary, 24)), @"", "click switched screens");
+    Require(NSIsEmptyRect(MenuBarClickRect(NSZeroPoint, primary, 24)), @"", "initial window origin became an anchor");
+    Require(NSIsEmptyRect(MenuBarClickRect(NSMakePoint(580, 520), primary, 24)), @"", "desktop became a menu anchor");
+    Require(NSIsEmptyRect(MenuBarClickRect(NSMakePoint(NAN, 1160), primary, 24)), @"", "invalid point accepted");
     Require(!ReadButtonBounds(host.item.button, &x, &y, &width, &height), @"",
             "offscreen button returned an anchor");
+    // Feed the event directly to the offscreen fixture. Never post a system click.
+    host.click = AnchoredClick;
+    CGEventRef clickEvent = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseUp, CGPointMake(114, 10), kCGMouseButtonLeft);
+    Require(clickEvent != NULL, @"", "failed to create early click");
+    [host pressed:host.item.button event:[NSEvent eventWithCGEvent:clickEvent]];
+    CFRelease(clickEvent);
+    Require(AnchoredClicks == 1, @"", "early mouse click was dropped");
     host.click = EarlyClick;
     [host pressed:host.item.button];
     Require(EarlyClicks == 1, @"", "early click was dropped");
@@ -414,6 +437,39 @@ static void VerifyThemeCache(AmphetamineStatusItem *host)
     }
 }
 
+// The top of the screen and the low rear edge each need a readable
+// silhouette, independent of the scene, symbol and countdown.
+static void VerifyOptionOutline(NSBitmapImageRep *image, BOOL closed, BOOL lit, BOOL dark)
+{
+    int center = (int)image.pixelsWide / 4;
+    int background = dark ? 43 : 222;
+    int firstRow = closed ? 9 : 0;
+    int endRow = closed ? 11 : 3;
+    int minimum = dark ? 48 : (closed ? 33 : 20);
+    if (lit) {
+        minimum = dark || closed ? 95 : 40;
+    }
+    for (int side = -1; side <= 1; side += 2) {
+        int upper = 0, front = 0;
+        for (int offset = 9; offset < 13; ++offset) {
+            for (int y = firstRow; y < endRow; ++y) {
+                upper += GrayAtPoint(image, center + side * offset, y, background) - background;
+            }
+            if (closed && !lit) {
+                for (int y = 15; y < 17; ++y) {
+                    front += GrayAtPoint(image, center + side * offset, y, background) - background;
+                }
+            }
+        }
+        Require((dark ? upper : -upper) >= 4 * (endRow - firstRow) * minimum, @"",
+                "upper outline fades into the menu bar at 1x");
+        if (closed && !lit) {
+            Require((dark ? front : -front) >= 8 * (dark ? 55 : 42), @"",
+                    "unlit front edge fades into the menu bar at 1x");
+        }
+    }
+}
+
 static void VerifyOptionContrast(Look look)
 {
     NSBitmapImageRep *images[4];
@@ -421,6 +477,7 @@ static void VerifyOptionContrast(Look look)
         look.lid = (mask & 2) != 0;
         look.display = mask & 1;
         images[mask] = (NSBitmapImageRep *)RenderFoldArtwork(look).representations.firstObject;
+        VerifyOptionOutline(images[mask], look.lid, look.display, look.dark);
         if (look.lid) {
             VerifyLid(images[mask]);
         }
@@ -434,6 +491,79 @@ static void VerifyOptionContrast(Look look)
     }
     VerifyDisplaySurface(images[0], images[1], NO, look.dark);
     VerifyDisplaySurface(images[2], images[3], YES, look.dark);
+}
+
+// At 1x the power condition must survive even on the low cover. Count
+// only its own segment, never the offset of the glyph or colour alone.
+static void VerifyMainsContrast(void)
+{
+    for (Theme theme = Winter; theme < ThemeCount; theme++) {
+        for (int dark = 0; dark < 2; dark++) {
+            for (int compact = 0; compact < 2; compact++) {
+                for (State state = Endless; state <= Process; state++) @autoreleasepool {
+                    int background = dark ? 43 : 222;
+                    NSBitmapImageRep *withPower[4];
+                    for (int mask = 0; mask < 4; mask++) {
+                        Look s = {.state = state, .theme = theme, .dark = dark, .wide = !compact, .display = mask & 1,
+                                  .lid = (mask & 2) != 0, .phase = .375, .fraction = .56};
+                        NSBitmapImageRep *plain = (NSBitmapImageRep *)RenderFoldArtwork(s).representations.firstObject;
+                        s.mains = 1;
+                        NSBitmapImageRep *power = (NSBitmapImageRep *)RenderFoldArtwork(s).representations.firstObject;
+                        withPower[mask] = power;
+                        int visible = 0;
+                        for (int y = 0; y < 17; y++) {
+                            for (int x = 0; x < (compact ? 9 : 28); x++) {
+                                visible += abs(GrayAtPoint(plain, x, y, background) -
+                                               GrayAtPoint(power, x, y, background)) >= 55;
+                            }
+                        }
+                        Require(visible >= (s.lid ? 20 : 48), @"", "mains is only a fine detail at 1x");
+                        for (int other = 0; other < mask; other++) {
+                            Require(ChangedPoints(power, withPower[other], background) >= 120 &&
+                                    ChangedBlocks(power, withPower[other], background) >= 5, @"",
+                                    "power condition obscured the display or lid");
+                        }
+                        if (s.lid) {
+                            VerifyLid(power);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+static void VerifySessionTransition(AmphetamineStatusItem *host)
+{
+    void *handle = (__bridge void *)host;
+    amphetamine_status_item_show_fold(handle, Endless, Winter, 11, 16, 0, 0, 0, -1, -1, 0);
+    NSBitmapImageRep *active = host.preview;
+    amphetamine_status_item_show_fold(handle, Pause, Winter, 0, 16, 0, 0, 0, -1, -1, 0);
+    NSBitmapImageRep *paused = host.preview;
+    amphetamine_status_item_show_fold(handle, Waiting, Winter, 11, 16, 0, 0, 0, -1, -1, 0);
+    NSBitmapImageRep *pending = host.preview;
+    amphetamine_status_item_show_fold_v2(handle, Pause, Winter, 0, 16, 0, 0, 0, 24, 24, 0, 24, Waiting, 0);
+    Require(ChangedPixels(pending, host.preview, NO) == 0, @"", "slow release skipped the lit waiting pose");
+    amphetamine_status_item_show_fold_v2(handle, Pause, Winter, 0, 16, 0, 0, 0, 24, 24, 0, 24, Endless, 0);
+    Require(ChangedPixels(active, host.preview, NO) == 0, @"", "pause dropped the confirmed cover on its first frame");
+    VerifyLid(host.preview);
+    amphetamine_status_item_show_fold_v2(handle, Pause, Winter, 0, 16, 0, 0, 0, 24, 12, 0, 14, Endless, 6);
+    VerifyLid(host.preview);
+    Require(ChangedPixels(active, host.preview, NO) > 60, @"", "paused light did not fade");
+    amphetamine_status_item_show_fold_v2(handle, Pause, Winter, 0, 16, 0, 0, 0, 0, 0, 0, 0, Endless, 24);
+    Require(ChangedPixels(paused, host.preview, NO) == 0, @"", "last pause pose did not match rest");
+    amphetamine_status_item_show_fold_v2(handle, Endless, Winter, 11, 16, 0, 0, 0, 0, 0, 0, 0, Pause, 0);
+    Require(ChangedPixels(paused, host.preview, NO) == 0, @"", "resume skipped the paused pose");
+    amphetamine_status_item_show_fold_v2(handle, Endless, Winter, 11, 16, 0, 0, 0, -1, 0, 0, -1, Pause, 20);
+    VerifyLid(host.preview);
+    Require(ChangedPixels(active, host.preview, NO) > 60, @"", "cover illuminated before it settled");
+    amphetamine_status_item_show_fold_v2(handle, Endless, Winter, 11, 16, 0, 0, 0, -1, -1, 0, -1, Pause, -1);
+    NSBitmapImageRep *settled = host.preview;
+    Require(ChangedPixels(active, settled, NO) == 0, @"", "intermediate pose contaminated the cache");
+    amphetamine_status_item_show_fold_v2(handle, Pause, Forest, 0, 16, 0, 0, 0, 0, 0, 0, 25, Pause, 0);
+    amphetamine_status_item_show_fold_v2(handle, Pause, Forest, 0, 16, 0, 0, 0, 0, 0, 0, 0, Restore + 1, 0);
+    amphetamine_status_item_show_fold_v2(handle, Pause, Forest, 0, 16, 0, 0, 0, 0, 0, 0, 0, Pause, -2);
+    Require(host.preview == settled, @"", "invalid extended frame accepted");
 }
 
 static void VerifyHiddenCountdown(void)
@@ -727,6 +857,8 @@ static void VerifyFold(AmphetamineStatusItem *host)
 #endif
 }
 
+#import "MacEnergyTests.h"
+
 int main(void)
 {
     @autoreleasepool {
@@ -755,6 +887,8 @@ int main(void)
         [host observeValueForKeyPath:@"effectiveAppearance" ofObject:item.button change:@{} context:NULL];
         Require(AppearanceEvents == before + 1, @"", "appearance change was missed");
         VerifyFoldPixels();
+        VerifyMainsContrast();
+        VerifySessionTransition(host);
         VerifyWarningDuringFold();
         VerifyHiddenCountdown();
         VerifyNewThemeLoops();
@@ -786,13 +920,14 @@ int main(void)
         }
         VerifyTimerTransition(host);
         VerifyLayeredButton(host);
+        VerifyMacEnergy();
         ShowFixture(host, Idle, Forest, 0, 0, 0);
         Require(NSEqualRects(idle, SetTimer(host, @"", YES)), @"", "symbol moved after stopping");
         ShowFixture(host, Timed, Forest, 3, 0, 0);
         Require(NSEqualRects(idle, SetTimer(host, @"", NO)), @"", "hidden countdown did not use the full scene");
         VerifyLandscape(host.preview);
         VerifyTrackedClicks();
-        puts("PASS timer title pixels and layout, hosted artwork and fallback, hinge, panorama, 18 themes and cache, one-second motion and loop continuity, hover, lid and 1x option contrast, Fold cache and glass, contrast notifications, quick clicks, "
+        puts("PASS timer title pixels and layout, hosted artwork and fallback, hinge, panorama, 18 themes and cache, one-second motion and loop continuity, hover, lid and 1x option contrast, Fold cache and glass placement, contrast notifications, quick clicks, "
              "startup and multi-screen anchors");
     }
     return EXIT_SUCCESS;

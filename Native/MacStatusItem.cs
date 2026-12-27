@@ -24,6 +24,25 @@ internal sealed class MacStatusItem : IDisposable
     internal event Action<bool>? HoverChanged;
     internal Action? QuickAction { get; set; }
 
+    internal static void ConfirmAction()
+    {
+        if (!OperatingSystem.IsMacOS() || !Dispatcher.UIThread.CheckAccess())
+        {
+            return;
+        }
+        try
+        {
+            Feedback();
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+        {
+            // Optional when running with an older native bridge or a portable tray.
+        }
+    }
+
+    [DllImport(Library, EntryPoint = "amp_feedback", ExactSpelling = true)]
+    private static extern void Feedback();
+
     private MacStatusItem(Action<PixelRect> toggle, Action<bool> motionChanged)
     {
         // The native bridge sends the initial value on creation, then watches
@@ -36,11 +55,12 @@ internal sealed class MacStatusItem : IDisposable
             }
         });
         // Let AppKit finish dispatching the click before showing or closing an Avalonia window.
+        Func<PixelRect?> readBounds = GetBounds;
         _click = (x, y, width, height) => Dispatcher.UIThread.Post(() =>
         {
             if (_handle != 0)
             {
-                toggle(new PixelRect(x, y, width, height));
+                toggle(ResolveClickAnchor(new PixelRect(x, y, width, height), readBounds));
             }
         });
         _quickClick = () =>
@@ -98,27 +118,31 @@ internal sealed class MacStatusItem : IDisposable
 
         // Match the native Fold states and palette. Only confirmed display and lid
         // exemptions reach the artwork through TrayVisual.
-        int state = frame.Visual.Mark switch
-        {
-            TrayMark.Unlimited => 0,
-            TrayMark.Timed => 1,
-            TrayMark.Process => 2,
-            TrayMark.Paused => 3,
-            TrayMark.Pending => 5,
-            TrayMark.Failed => 6,
-            TrayMark.Recovery => 7,
-            _ => 4,
-        };
         int options = (frame.Visual.Display ? 1 : 0) | (frame.Visual.Lid ? 2 : 0)
             | (frame.Visual.Partial ? 4 : 0) | (frame.Mains ? 8 : 0);
+        // The hinge and symbol share one plane. A second whole-button fade
+        // would leave a ghost of the open screen above the closed lid.
         bool transition = animate && _shownFrame is { } previous &&
-            (previous.Visual.Mark != frame.Visual.Mark || previous.Visual.Partial != frame.Visual.Partial ||
-             previous.Theme != frame.Theme ||
-             previous.Compact != frame.Compact || previous.Mains != frame.Mains);
-        ShowFold(_handle, state, ThemeIndex(frame.Theme), options, frame.Level, frame.Compact ? 1 : 0,
-            frame.Hover, frame.Scene, frame.LidPose, frame.LightPose, transition ? 1 : 0);
+            (previous.Theme != frame.Theme || previous.Compact != frame.Compact ||
+             (!frame.Blend.HasValue && (previous.Visual.Mark != frame.Visual.Mark ||
+              previous.Visual.Partial != frame.Visual.Partial)));
+        ShowFold(_handle, State(frame.Visual.Mark), ThemeIndex(frame.Theme), options, frame.Level, frame.Compact ? 1 : 0,
+            frame.Hover, frame.Scene, frame.LidPose, frame.LightPose, transition ? 1 : 0, frame.MainsPose,
+            frame.Blend is { } blend ? State(blend.From) : 0, frame.Blend?.Step ?? -1);
         _shownFrame = frame;
     }
+
+    private static int State(TrayMark mark) => mark switch
+    {
+        TrayMark.Unlimited => 0,
+        TrayMark.Timed => 1,
+        TrayMark.Process => 2,
+        TrayMark.Paused => 3,
+        TrayMark.Pending => 5,
+        TrayMark.Failed => 6,
+        TrayMark.Recovery => 7,
+        _ => 4,
+    };
 
     private static int ThemeIndex(string theme) => theme switch
     {
@@ -179,6 +203,12 @@ internal sealed class MacStatusItem : IDisposable
         }
     }
 
+    // AppKit can finish its first layout between the native action and the queued
+    // callback. Keep valid coordinates from the clicked display. A missing result
+    // still reaches the bounded, cancellable retry in App.ToggleFlyout.
+    internal static PixelRect ResolveClickAnchor(PixelRect clicked, Func<PixelRect?> readBounds) =>
+        clicked.Width == 0 ? readBounds() ?? clicked : clicked;
+
     /// <summary>Reads the current button bounds after AppKit has laid out the menu bar.</summary>
     internal PixelRect? GetBounds()
     {
@@ -220,13 +250,14 @@ internal sealed class MacStatusItem : IDisposable
     [DllImport(Library, EntryPoint = "amphetamine_status_item_preview_v2", ExactSpelling = true)]
     private static extern nint ReadPreview(nint handle, int theme, out int width, out int stride);
 
-    // v11 lets the native item ask whether a quick click was handled.
-    [DllImport(Library, EntryPoint = "amphetamine_status_item_create_fold_v11", ExactSpelling = true)]
+    // Require the matching frame protocol before registering a native button.
+    [DllImport(Library, EntryPoint = "amphetamine_status_item_create_fold_v12", ExactSpelling = true)]
     private static extern nint Create(ClickHandler click, HoverHandler hover, MotionHandler motion, QuickClickHandler quickClick);
 
-    [DllImport(Library, EntryPoint = "amphetamine_status_item_show_fold", ExactSpelling = true)]
+    [DllImport(Library, EntryPoint = "amphetamine_status_item_show_fold_v2", ExactSpelling = true)]
     private static extern void ShowFold(nint item, int state, int theme, int options,
-        int level, int compact, int hover, int scene, int lidPose, int lightPose, int transition);
+        int level, int compact, int hover, int scene, int lidPose, int lightPose, int transition,
+        int mainsPose, int fromState, int blendStep);
 
     [DllImport(Library, EntryPoint = "amphetamine_status_item_shortcut_feedback", ExactSpelling = true)]
     private static extern void ShowShortcutFeedback(nint item,

@@ -49,6 +49,7 @@ public sealed class DesktopPreferencesTests
             await WaitFor(() => !state.Busy);
             Assert.False(state.LoginEnabled);
             page.StartSwitch.IsChecked = true;
+            Click(page, "ControlsTab");
             Click(page, "Extend");
             Assert.Equal("extend", main.QuickAction);
             Assert.False(main.RunShortcut(true));

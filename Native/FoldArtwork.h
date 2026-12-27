@@ -28,8 +28,10 @@ enum { CompactArtWidth = 30, WideArtWidth = 72 };
 typedef struct {
     State state;
     Theme theme;
-    BOOL dark, warning, mains, opaqueGlass, wide;
-    double display, lid, phase, hover, fraction;
+    BOOL dark, warning, opaqueGlass, wide;
+    double display, lid, phase, hover, fraction, mains;
+    State fromState;
+    double outgoing;
 } Look;
 
 static NSSize FoldSize(Look s)
@@ -110,10 +112,21 @@ static BOOL active(State s)
     return s == Timed || s == Endless || s == Process;
 }
 
-// A slow option update retains only the power requests already confirmed.
+// Waiting may describe a slow release of a lit, closed cover or a start
+// with no confirmed request. Keep the existing surface in the former case.
+static double surfaceStrength(Look s)
+{
+    double target = active(s.state) || (s.state == Waiting && (s.lid > 0 || s.display > 0));
+    if (s.outgoing <= 0) {
+        return target;
+    }
+    double source = s.fromState == Waiting ? fmax(s.lid, s.display) : active(s.fromState);
+    return lerp(target, source, s.outgoing);
+}
+
 static BOOL hasSurface(Look s)
 {
-    return active(s.state) || (s.state == Waiting && (s.lid > 0 || s.display > 0));
+    return surfaceStrength(s) > 0;
 }
 
 // The camera rises as the screen turns towards the keyboard. In projection
@@ -238,7 +251,15 @@ static void bezel(Look s, NSBezierPath *outside, NSBezierPath *inside, unsigned 
     NSBezierPath *band = [outside copy];
     [band appendBezierPath:inside];
     band.windingRule = NSWindingRuleEvenOdd;
-    if (s.theme == Glass && !s.opaqueGlass && hasSurface(s)) {
+    double strength = surfaceStrength(s);
+    if (s.theme == Glass && !s.opaqueGlass && strength > 0) {
+        if (strength < 1) {
+            fill(band, border);
+            [NSGraphicsContext saveGraphicsState];
+            CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
+            CGContextSetAlpha(ctx, strength);
+            CGContextBeginTransparencyLayer(ctx, NULL);
+        }
         double metal = .65 * s.lid;
         unsigned a = mix(s.dark ? 0xffffff : 0x0d1526, border, metal);
         unsigned b = mix(s.dark ? 0x8eabc9 : 0x637b99, border, metal);
@@ -248,21 +269,32 @@ static void bezel(Look s, NSBezierPath *outside, NSBezierPath *inside, unsigned 
         [NSGraphicsContext saveGraphicsState];
         [band addClip];
         NSRect bounds = outside.bounds;
-        radiance(NSMidX(bounds) + .36 * phase * NSWidth(bounds), NSMinY(bounds), 7, 0xffffff, .9);
-        radiance(NSMidX(bounds) - .38 * phase * NSWidth(bounds), NSMaxY(bounds) - 1, 6, 0xc0f4ff, .73);
+        // Limit the white reflection where it can wash out the dark rim.
+        double reflection = s.dark ? 1 : .52 + .48 * s.display;
+        radiance(NSMidX(bounds) + .36 * phase * NSWidth(bounds), NSMinY(bounds), 7, 0xffffff, .9 * reflection);
+        radiance(NSMidX(bounds) - .38 * phase * NSWidth(bounds), NSMaxY(bounds) - 1, 6, 0xc0f4ff, .73 * reflection);
         [NSGraphicsContext restoreGraphicsState];
-    } else if (!hasSurface(s) || s.opaqueGlass) {
+        if (strength < 1) {
+            CGContextEndTransparencyLayer(NSGraphicsContext.currentContext.CGContext);
+            [NSGraphicsContext restoreGraphicsState];
+        }
+    } else if (strength == 0 || s.opaqueGlass) {
         fill(band, border);
     } else {
         unsigned edge = tint(s.theme, s.dark);
-        shade(band, 24, color(border), color(mix(border, edge, .55 - .4 * s.display)), color(border));
+        shade(band, 24, color(border), color(mix(border, edge, strength * (.55 - .4 * s.display))), color(border));
     }
+}
+
+static double stateWeight(Look s, State state)
+{
+    return lerp(s.state == state, s.fromState == state, s.outgoing);
 }
 
 // Leave quiet space behind the mark, especially in the compact view.
 static double spaceForDetail(double x, double w, Look s)
 {
-    double margin = s.state == Endless ? (s.wide ? 7.1 : 5.45) : 4.25;
+    double margin = lerp(4.25, s.wide ? 7.1 : 5.45, stateWeight(s, Endless));
     return ease((fabs(x - w * .5) - margin) / 1.55);
 }
 static NSBezierPath *dune(double w, double h, double y, double lift, double drift)
@@ -525,7 +557,7 @@ static void sky(Look s, double w, double h, double fraction, unsigned glass, uns
             // Reserve the middle for the clock or the loop. The motifs stay
             // outside it even when the active display changes polarity.
             CGContextRef c = NSGraphicsContext.currentContext.CGContext;
-            CGFloat width = w * (s.state == Endless ? .25 : .33);
+            CGFloat width = w * lerp(.33, .25, stateWeight(s, Endless));
             for (int side = 0; side < 2; side++) {
                 CGContextSaveGState(c);
                 CGContextTranslateCTM(c, side ? w : 0, 0);
@@ -676,19 +708,34 @@ static void finishRim(Look s, NSRect body, unsigned ink, unsigned paper)
         fill(box(x + half * (2 * s.fraction - 1), top, 2 * half * (1 - s.fraction), 3, 0), mix(baseInk, paper, .51));
         [NSGraphicsContext restoreGraphicsState];
     }
-    if (s.mains && hasSurface(s)) {
-        NSBezierPath *power = path();
-        double cy = top + .33;
-        [power moveToPoint:PT(x - 2.45, cy)];
-        [power lineToPoint:PT(x - .79, cy)];
-        [power lineToPoint:PT(x - .13, cy - 1.5)];
-        [power lineToPoint:PT(x + .35, cy + 1.17)];
-        [power lineToPoint:PT(x + .91, cy)];
-        [power lineToPoint:PT(x + 2.45, cy)];
-        stroke(power, 2.18, paper);
-        stroke(power, 1.04, ink);
-    }
 }
+
+// Place the power condition inside the left edge of the same plane. It
+// follows the hinge, leaving the central glyph, warning and timer untouched.
+static void powerBolt(Look s, double w, double h, unsigned ink, unsigned paper)
+{
+    if (s.mains <= 0 || h < 1) {
+        return;
+    }
+    double width = w * .5 - (s.wide ? 8.05 : 5.85);
+    double x = width * .5 + .51 * s.lid;
+    double y = h * .5 + .18 * s.lid;
+    double a = MIN(3.55, width * .415) * (.65 + .35 * s.mains);
+    double b = MIN(h * .465, s.wide ? 5.15 : 4.77) * (.65 + .35 * s.mains);
+    NSBezierPath *bolt = path();
+    [bolt moveToPoint:PT(x + .59 * a, y - b)];
+    [bolt lineToPoint:PT(x - a, y + .23 * b)];
+    [bolt lineToPoint:PT(x - .22 * a, y + .23 * b)];
+    [bolt lineToPoint:PT(x - .59 * a, y + b)];
+    [bolt lineToPoint:PT(x + a, y - .23 * b)];
+    [bolt lineToPoint:PT(x + .22 * a, y - .23 * b)];
+    [bolt closePath];
+    [alphaColor(ink, .95 * s.mains) setFill];
+    [box(-2, -.5, width + 2, h + 1, MIN(1.7, h * .3)) fill];
+    [alphaColor(paper, s.mains) setFill];
+    [bolt fill];
+}
+
 // The menu bar reserves the same width for a countdown and a panorama.
 // Paint into the two side margins only. Mirror the local coordinates so
 // the hills meet the laptop at the same height on both sides.
@@ -1358,7 +1405,7 @@ static void landscapeMargins(Look s, NSRect body)
         // Keep a clear seam along the cover, also when both options are on.
         NSRect rects[] = {NSMakeRect(0, 0, NSMinX(body), 14), NSMakeRect(0, 14, 17, 4)};
         CGContextClipToRects(context, rects, 2);
-        CGContextSetAlpha(context, (hasSurface(s) ? .86 : .54) + .13 * s.hover);
+        CGContextSetAlpha(context, .54 + .32 * surfaceStrength(s) + .13 * s.hover);
         CGContextBeginTransparencyLayer(context, NULL);
         switch (s.theme) {
         case Winter:
@@ -1504,13 +1551,15 @@ static void DrawFoldArtwork(Look s)
         landscapeMargins(s, body);
     }
     BOOL on = hasSurface(s);
+    double strength = surfaceStrength(s);
     CGFloat lit = on ? s.display : 0;
     unsigned accent = tint(s.theme, s.dark);
     unsigned paper = s.dark ? 0x0d1520 : 0xffffff;
     unsigned ink = s.dark ? 0xfbfcff : 0x0d131e;
     unsigned edge = mix(ink, accent, .32 + s.hover * .32);
     unsigned emission = mix(ink, accent, s.dark ? .15 : .34);
-    unsigned bezelColor = mix(mix(edge, accent, .43), mix(edge, paper, .46), s.lid);
+    // Keep the unlit cover's outline visible against the menu bar at 1x.
+    unsigned bezelColor = mix(mix(edge, accent, .43), mix(edge, paper, .27), s.lid);
     unsigned rim = mix(bezelColor, emission, lit);
     unsigned idle = mix(mix(paper, ink, .68), accent, .26 + .38 * s.hover);
     unsigned empty = mix(paper, tint(s.theme, !s.dark), s.theme == Sunset || s.theme == Dawn ? .035 : .10);
@@ -1524,7 +1573,7 @@ static void DrawFoldArtwork(Look s)
     unsigned metal = mix(paper, accent, s.dark ? .21 : .27);
     empty = mix(empty, metal, s.lid);
     full = mix(full, emission, .26 + .56 * s.lid);
-    unsigned face = on ? mix(empty, full, lit) : paper;
+    unsigned face = mix(paper, mix(empty, full, lit), strength);
     // Let the keyline brighten ahead of the symbol. Their contrast will
     // reverse smoothly without losing both against the same midtone.
     unsigned mark = idle;
@@ -1544,10 +1593,17 @@ static void DrawFoldArtwork(Look s)
         NSInsetRect(body, lerp(1.42, .62, amount), MIN(lerp(1.31, .46, amount), NSHeight(body) * .38));
     double taper = (s.wide ? 2.45 : 1.8) * ease((s.lid - .7) / .3);
     NSBezierPath *outer = lidPlane(body, lerp(2.9, 1.13, amount), taper);
-    NSBezierPath *inside = lidPlane(insideFrame, lerp(1.85, .72, amount), taper);
-    bezel(s, outer, inside, on ? rim : idle);
+    // Give the upper metal edge more area at menu size, without moving the scene or mark.
+    double upperRim = strength * MIN(lerp(.22, .72, amount), NSHeight(insideFrame) * .17) * (1 - lit);
+    NSRect innerEdge = NSMakeRect(NSMinX(insideFrame), NSMinY(insideFrame) + upperRim,
+                                  NSWidth(insideFrame), NSHeight(insideFrame) - upperRim);
+    NSBezierPath *inside = lidPlane(innerEdge, lerp(1.85, .72, amount), taper);
+    bezel(s, outer, inside, mix(idle, rim, strength));
     if (s.theme != Glass || s.opaqueGlass || !on) {
         fill(inside, face);
+    } else if (strength < 1) {
+        [alphaColor(face, 1 - strength) setFill];
+        [inside fill];
     }
     [NSGraphicsContext saveGraphicsState];
     [inside addClip];
@@ -1564,8 +1620,8 @@ static void DrawFoldArtwork(Look s)
     }
     // Keep the landscape in every mode. A dimmed, cool surface distinguishes
     // an inactive session from a live one without losing its selected theme.
-    if (!on) {
-        [alphaColor(face, .38) setFill];
+    if (strength < 1) {
+        [alphaColor(face, .38 * (1 - strength)) setFill];
         NSRectFillUsingOperation(NSMakeRect(0, 0, w, h), NSCompositingOperationSourceOver);
     }
     if (fold.cover) {
@@ -1573,11 +1629,12 @@ static void DrawFoldArtwork(Look s)
     }
     // The reflection stays inside the face, including in the opaque fallback.
     double lightX = w * (.5 - .39 * cos(s.phase * M_PI * 2));
-    double reflection = (on ? .21 : .17) + .12 * s.hover + .02 * s.lid;
+    double reflection = .17 + .04 * strength + .12 * s.hover + .02 * s.lid;
     radiance(lightX, h * .72, w * .29, skyInk, reflection);
     if (s.hover > 0) {
         radiance(w * s.hover, h * .16, w * .43, skyInk, .32 * sin(s.hover * M_PI));
     }
+    powerBolt(s, w, h, mark, keyline);
     [NSGraphicsContext restoreGraphicsState];
 
     [NSGraphicsContext saveGraphicsState];
@@ -1593,7 +1650,26 @@ static void DrawFoldArtwork(Look s)
     CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
     CGContextTranslateCTM(ctx, 0, h * .5);
     CGContextScaleCTM(ctx, 1, scale);
-    symbol(s, w * .5 - (warning ? 1.65 : 0), -.31 * s.lid - lift, reference - .3 * s.lid, mark, keyline);
+    double x = w * .5 + 1.65 * s.mains - (warning ? 1.65 : 0), y = -.31 * s.lid - lift;
+    double size = reference - .3 * s.lid;
+    // Exchange the two glyphs along one short vertical track. Reversing
+    // both the endpoints and the weight retraces each glyph's trajectory.
+    double travel = (s.fromState > s.state ? -1 : 1) * size * .82;
+    if (s.outgoing > 0) {
+        Look prior = s;
+        prior.state = s.fromState;
+        CGContextSetAlpha(ctx, s.outgoing);
+        CGContextBeginTransparencyLayer(ctx, NULL);
+        symbol(prior, x, y + travel * (1 - s.outgoing), size,
+               active(prior.state) || prior.state == Waiting ? mark : idle, keyline);
+        CGContextEndTransparencyLayer(ctx);
+        CGContextSetAlpha(ctx, 1 - s.outgoing);
+        CGContextBeginTransparencyLayer(ctx, NULL);
+    }
+    symbol(s, x, y - travel * s.outgoing, size, active(s.state) || s.state == Waiting ? mark : idle, keyline);
+    if (s.outgoing > 0) {
+        CGContextEndTransparencyLayer(ctx);
+    }
     [NSGraphicsContext restoreGraphicsState];
     if (warning) {
         // Anchor the warning to the full silhouette, including the keyboard.
@@ -1605,7 +1681,7 @@ static void DrawFoldArtwork(Look s)
         line(x, y - 2.7 * size, x, y + .31 * size, 1.48, 0x281e17);
         dot(x, y + 2.42 * size, .84, 0x281e17);
     }
-    finishRim(s, body, on ? ink : idle, paper);
+    finishRim(s, body, mix(idle, ink, strength), paper);
 }
 
 static NSImage *RenderFoldArtwork(Look look)

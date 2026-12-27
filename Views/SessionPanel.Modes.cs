@@ -19,7 +19,8 @@ internal sealed partial class SessionPanel
     private CancellationTokenSource? _processRequest;
     private IReadOnlyList<ProcessChoice> _processes = [];
 
-    private bool CanChooseDuration => _main.CanStart || (_restart && !_main.IsBusy);
+    private bool CanChooseDuration => _main.CanStart || (_restart && _main.CanEditSessionTime &&
+        _editingRevision == _main.Session.TimingRevision);
 
     internal Func<CancellationToken, IReadOnlyList<ProcessChoice>> ListProcesses { get; init; } = SessionSources.GetProcesses;
 
@@ -45,7 +46,15 @@ internal sealed partial class SessionPanel
             }
         };
         PowerLabel.Target = PowerSwitch;
-        PowerSwitch.IsCheckedChanged += (_, _) => _main.OnlyOnMains = PowerSwitch.IsChecked == true;
+        PowerSwitch.IsCheckedChanged += (_, _) =>
+        {
+            var value = PowerSwitch.IsChecked == true;
+            if (value != _main.OnlyOnMains)
+            {
+                ExpectConfirmation(PowerSwitch);
+                _main.OnlyOnMains = value;
+            }
+        };
         TrayTimerLabel.Target = TrayTimerSwitch;
         TrayTimerSwitch.IsCheckedChanged += (_, _) => _main.ShowTrayTimer = TrayTimerSwitch.IsChecked == true;
         ProcessList.ItemTemplate = new FuncDataTemplate<ProcessChoice>((process, _) => new TextBlock
@@ -76,8 +85,7 @@ internal sealed partial class SessionPanel
 
     private void TranslateModes()
     {
-        AutomationProperties.SetName(RestartTimer, Localization.T("menu.restart"));
-        ToolTip.SetTip(RestartTimer, Localization.T("menu.restart"));
+        CloseEditorLabel.Text = Localization.T("panel.cancel");
         foreach (var (button, text, key) in new[]
         {
             (DurationMode, DurationTitle, "mode.duration"), (DeadlineMode, DeadlineTitle, "mode.until"),
@@ -98,14 +106,28 @@ internal sealed partial class SessionPanel
         AutomationProperties.SetName(ProcessList, ProcessTitle.Text);
         AutomationProperties.SetName(RefreshProcesses, Localization.T("mode.refresh"));
         ToolTip.SetTip(RefreshProcesses, Localization.T("mode.refresh"));
-        StartTime.Content = StartProcess.Content = Localization.T("menu.start");
+        StartProcess.Content = Localization.T("menu.start");
+        StartTime.Content = Localization.T(_restart ? "mode.save_time" : "menu.start");
         UpdateTimeLabels();
     }
 
     private void ToggleRestart()
     {
-        _restart = !_restart;
-        ResetMode();
+        if (_restart)
+        {
+            CloseSessionEditor();
+        }
+        else if (_main.CanEditSessionTime)
+        {
+            ResetMode();
+            _restart = true;
+            _editingRevision = _main.Session.TimingRevision;
+            if (_main.IsDeadlineSession)
+            {
+                SelectMode(StartMode.Deadline);
+                return;
+            }
+        }
         RefreshState();
         StartTransition(PanelBody);
     }
@@ -127,12 +149,7 @@ internal sealed partial class SessionPanel
         }
         else if (mode is StartMode.Deadline or StartMode.Custom)
         {
-            var now = _main.LocalNow;
-            _editorDate = DateOnly.FromDateTime(now.Date);
-            SelectDay(now.AddHours(1).Date != now.Date);
-            TimeInput.Text = mode == StartMode.Custom ? (_main.CustomDurationMinutes ?? 45).ToString(CultureInfo.InvariantCulture)
-                : now.AddHours(1).ToString("HH:mm", CultureInfo.InvariantCulture);
-            UpdateTimeLabels();
+            PrefillTimeEditor(mode);
         }
         RefreshState();
         if (mode == StartMode.Process)
@@ -169,15 +186,22 @@ internal sealed partial class SessionPanel
 
     private void RefreshModes()
     {
-        var choose = _main.CanStart && !AppearancePage.IsVisible;
-        ModeBar.IsVisible = choose;
+        var showModes = !AppearancePage.IsVisible && !PreferencesHost.IsVisible;
+        var choose = _main.CanStart && showModes;
+        var edit = _restart && showModes;
+        ModeBar.IsVisible = choose || edit;
+        ProcessMode.IsVisible = ProfilesMode.IsVisible = choose;
         DurationMode.Classes.Set("current", _mode is StartMode.Duration or StartMode.Custom);
         DeadlineMode.Classes.Set("current", _mode == StartMode.Deadline);
         ProcessMode.Classes.Set("current", _mode == StartMode.Process);
         ProfilesMode.Classes.Set("current", _mode == StartMode.Profiles);
-        RestartTimer.IsVisible = IsFlyout && _main.IsSessionActive && !_main.IsBusy && !_compact &&
-            !_main.IsPartial && !AppearancePage.IsVisible && !_main.IsProcessSession && _main.ProfileName is null;
-        RestartTimer.Classes.Set("primary", _restart);
+        RestartTimer.IsVisible = _main.CanEditSessionTime && !_compact && showModes;
+        RestartTimer.Classes.Set("quiet", _restart);
+        EditTimeIcon.IsVisible = !_restart;
+        CloseEditorLabel.IsVisible = _restart;
+        var editLabel = Localization.T(_restart ? "panel.cancel" : "mode.edit_time");
+        AutomationProperties.SetName(RestartTimer, editLabel);
+        ToolTip.SetTip(RestartTimer, editLabel);
         SwitchDuration.IsVisible = RestartTimer.IsVisible && !_restart;
         if (SwitchDuration.IsVisible)
         {
@@ -191,15 +215,18 @@ internal sealed partial class SessionPanel
             ToolTip.SetTip(SwitchDuration, label);
             AutomationProperties.SetName(SwitchDuration, label);
         }
-        var showTimer = choose || (_restart && !AppearancePage.IsVisible);
+        var showTimer = choose || edit;
         QuickActions.IsVisible = showTimer && _mode == StartMode.Duration;
         TimeEditor.IsVisible = showTimer && _mode is StartMode.Deadline or StartMode.Custom;
+        StartTime.Content = Localization.T(_restart ? "mode.save_time" : "menu.start");
         ProcessPage.IsVisible = choose && _mode == StartMode.Process;
         ProfileHost.IsVisible = choose && _mode == StartMode.Profiles;
-        PowerRow.IsVisible = choose || (_main.IsSessionActive && _main.OnlyOnMains);
-        PowerSwitch.IsEnabled = choose;
+        PowerRow.IsVisible = choose || _main.CanEditSessionPower || (_main.IsSessionActive && _main.OnlyOnMains);
+        PowerSwitch.IsEnabled = choose || _main.CanEditSessionPower;
         PowerSwitch.IsChecked = _main.OnlyOnMains;
-        PowerHint.Text = Localization.T(choose ? "mode.mains_hint" : "mode.mains_active");
+        PowerHint.Text = Localization.T(_main.IsPaused
+            ? (_main.Session.AwaitingPowerStatus ? "mode.unknown" : "mode.await_ac")
+            : choose || !_main.OnlyOnMains ? "mode.mains_hint" : "mode.mains_active");
         AutomationProperties.SetHelpText(PowerSwitch, PowerHint.Text);
         TrayTimerSwitch.IsChecked = _main.ShowTrayTimer;
     }
@@ -220,8 +247,8 @@ internal sealed partial class SessionPanel
         AutomationProperties.SetName(TimeInput, (string)TimePrompt.Content);
         if (_mode == StartMode.Deadline)
         {
-            Today.Content = $"{Localization.T("mode.today")} · {_editorDate:dd.MM}";
-            Tomorrow.Content = $"{Localization.T("mode.tomorrow")} · {_editorDate.AddDays(1):dd.MM}";
+            Today.Content = DayLabel(_editorDate);
+            Tomorrow.Content = DayLabel(_editorDate.AddDays(1));
         }
     }
 
@@ -233,7 +260,7 @@ internal sealed partial class SessionPanel
 
     private void SubmitTime()
     {
-        if (!CanChooseDuration)
+        if (!CanChooseDuration || _mode is not (StartMode.Custom or StartMode.Deadline))
         {
             return;
         }
@@ -251,10 +278,23 @@ internal sealed partial class SessionPanel
         }
         else
         {
-            error = _main.ResolveDeadline(_editorDate.AddDays(_tomorrow ? 1 : 0), TimeInput.Text, out var end);
+            var date = _editorDate.AddDays(_tomorrow ? 1 : 0);
+            error = _restart ? _main.ResolveEditedDeadline(date, TimeInput.Text, out var end)
+                : _main.ResolveDeadline(date, TimeInput.Text, out end);
             if (error is null)
             {
-                _ = _main.StartUntilAsync(end);
+                if (_editingRevision is { } revision && _restart)
+                {
+                    if (_main.TryEditDeadline(revision, end) && _restart)
+                    {
+                        CloseSessionEditor();
+                        RefreshState();
+                    }
+                }
+                else
+                {
+                    _ = _main.StartUntilAsync(end);
+                }
                 return;
             }
         }

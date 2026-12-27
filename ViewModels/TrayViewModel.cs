@@ -27,7 +27,7 @@ public sealed class TrayViewModel(MainViewModel main)
         }
     }
 
-    public string ToggleSessionHeader => Main.HasSession
+    public string ToggleSessionHeader => Main.CanStop
         ? Localization.T(Main.HasAgentJobs ? "shared.stop" : "menu.stop")
         : $"{Localization.T("menu.start")} · {Localization.FormatDuration(Main.SelectedDurationMinutes)}";
 

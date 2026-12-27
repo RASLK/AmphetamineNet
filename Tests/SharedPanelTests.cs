@@ -3,7 +3,9 @@ using AmphetamineNet.Services;
 using AmphetamineNet.ViewModels;
 using AmphetamineNet.Views;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -22,6 +24,8 @@ public sealed class SharedPanelTests
         var export = await test.Acquire(new { requestId = Guid.NewGuid(), mode = "timer", minutes = 35, display = true });
         Assert.Equal("35:00", main.TrayTimer);
         Assert.Equal("35:00", panel.SessionHeading.Text);
+        Assert.Equal(string.Format(Localization.T("shared.after_stop"), Localization.T("detail.display")),
+            main.AgentProtectionAfterManualStop);
         Assert.Contains("35:00", tray.TrayToolTip);
         Assert.Contains("10:00", tray.TrayToolTip);
         Assert.Contains(Localization.T("detail.display"), panel.SessionDetail.Text);
@@ -59,6 +63,65 @@ public sealed class SharedPanelTests
         await test.Release(export);
         Assert.False(test.Native.Held);
         Assert.Equal(Localization.T("panel.screen_off"), panel.DisplayHint.Text);
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task StoppingInMiniPanelOrEditorShowsRemainingAgentProtection(bool compact) => WithPanel(async (test, panel) =>
+    {
+        panel.MaxHeight = 600;
+        await test.Main.Session.StartAsync(default, TimeSpan.FromMinutes(10));
+        var job = await test.Acquire(new { requestId = Guid.NewGuid(), mode = "timer", minutes = 35, display = true });
+        if (compact)
+        {
+            panel.SetCompact(true);
+        }
+        else
+        {
+            panel.RestartTimer.RaiseEvent(new(Button.ClickEvent));
+            Assert.True(panel.CloseEditorLabel.IsEffectivelyVisible);
+        }
+
+        var originalLanguage = Localization.CurrentLanguage;
+        try
+        {
+            CheckAllLanguages();
+            if (!compact)
+            {
+                panel.DeadlineMode.RaiseEvent(new(Button.ClickEvent));
+                CheckAllLanguages();
+            }
+        }
+        finally
+        {
+            Localization.SetLanguage(originalLanguage);
+        }
+
+        void CheckAllLanguages()
+        {
+            foreach (var language in Localization.Languages)
+            {
+                Localization.SetLanguage(language.Code);
+                Dispatcher.UIThread.RunJobs();
+                var text = panel.RemainingProtection;
+                Assert.True(panel.StopSession.IsEffectivelyVisible && text.IsEffectivelyVisible);
+                var hint = string.Format(Localization.T("shared.after_stop"), Localization.T("detail.display"));
+                Assert.Equal(hint, text.Text);
+                Assert.Equal(hint, AutomationProperties.GetHelpText(panel.StopSession));
+                foreach (var control in new Control[] { text, panel.StopSession })
+                {
+                    var y = control.TranslatePoint(default, panel.Surface)!.Value.Y;
+                    Assert.True(y >= 0 && y + control.Bounds.Height <= panel.Surface.Viewport.Height + 1,
+                        $"{language.Code}: {control.Name} outside the visible panel");
+                }
+                Assert.True(text.TextLayout.Width <= text.Bounds.Width + 1 && text.TextLayout.Height <= text.Bounds.Height + 1);
+            }
+        }
+
+        await test.Release(job);
+        Assert.False(panel.RemainingProtection.IsVisible);
+        Assert.True(test.Main.IsSessionActive);
     });
 
     [Fact]
@@ -104,11 +167,15 @@ public sealed class SharedPanelTests
     {
         test.Native.DenyLid = true;
         await test.Acquire(new { requestId = Guid.NewGuid(), mode = "indefinite", lid = true });
+        var jobs = Assert.IsType<AgentJobsPanel>(panel.AgentHost.Content);
         Assert.True(panel.SessionNotice.IsEffectivelyVisible);
         Assert.Contains("крышк", panel.SessionError.Text);
         Assert.Contains("крышк", new TrayViewModel(test.Main).TrayToolTip);
         Assert.False(test.Main.TrayVisual.Lid);
         Assert.False(panel.LidSwitch.IsChecked);
+        jobs.ShowJobs.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Contains(Localization.T("message.lid"), jobs.State.Text);
+        Assert.Contains(Localization.T("detail.system"), jobs.State.Text);
         await test.Main.Session.StartAsync(default, TimeSpan.FromMinutes(10));
         var tray = new TrayViewModel(test.Main);
         var compact = tray.FormatToolTip(tray.SessionHeader, tray.Detail, tray.Notice, windows: true);
@@ -138,19 +205,75 @@ public sealed class SharedPanelTests
         Assert.Equal("8:00", panel.SessionHeading.Text);
     });
 
-    [Fact]
-    public Task PausedJobDoesNotSuggestThatSleepIsAllowedDuringAnotherSession() => WithPanel(async (test, panel) =>
+    [Theory]
+    [InlineData(false, "agents.paused_mains", "mode.resume")]
+    [InlineData(null, "agents.paused_unknown", "prefs.unknown")]
+    public Task PausedJobExplainsThePowerConditionAlongsideOtherProtection(bool? power, string summary, string reason) => WithPanel(async (test, panel) =>
     {
-        test.Mains = false;
+        test.Mains = power;
         await test.Main.Session.StartAsync(default, TimeSpan.FromMinutes(5));
         await test.Acquire(new { requestId = Guid.NewGuid(), mode = "timer", minutes = 25, onlyOnMains = true, display = true });
         var jobs = Assert.IsType<AgentJobsPanel>(panel.AgentHost.Content);
+        Assert.False(jobs.Expanded);
+        Assert.True(jobs.PausedSummary.IsEffectivelyVisible);
+        Assert.Equal(string.Format(Localization.T(summary), 1), jobs.PausedSummary.Text);
+        Assert.Equal(Localization.T("shared.after_stop_paused"), test.Main.AgentProtectionAfterManualStop);
         jobs.ShowJobs.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.Equal("5:00", panel.SessionHeading.Text);
         Assert.Contains(Localization.T("detail.system"), panel.SessionDetail.Text);
+        Assert.Contains(Localization.T("mode.paused"), jobs.State.Text);
+        Assert.Contains(Localization.T(reason), jobs.State.Text);
+        Assert.Equal("25:00", jobs.Timing.Text);
         Assert.DoesNotContain("Сон разрешён", jobs.State.Text);
         Assert.False(test.Main.TrayVisual.Display);
         Assert.True(test.Native.Held);
+    });
+
+    [Fact]
+    public Task JobNavigationShowsPositionAndGuardsAgainstAStaleRelease() => WithPanel(async (test, panel) =>
+    {
+        await test.Acquire(new { requestId = Guid.NewGuid(), mode = "timer", minutes = 25, display = true, label = "Export" });
+        var jobs = Assert.IsType<AgentJobsPanel>(panel.AgentHost.Content);
+        jobs.ShowJobs.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Contains("Export", jobs.JobName.Text);
+        Assert.False(jobs.Timing.IsVisible);
+
+        var build = await test.Acquire(new { requestId = Guid.NewGuid(), mode = "timer", minutes = 12, label = "Build" });
+        Assert.Equal("1 / 2", jobs.Position.Text);
+        Assert.True(jobs.Next.Focus(NavigationMethod.Tab));
+        jobs.Next.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Right });
+        Assert.Equal("2 / 2", jobs.Position.Text);
+        Assert.Contains("Build", jobs.JobName.Text);
+        Assert.Equal("12:00", jobs.Timing.Text);
+        Assert.True(jobs.Next.IsFocused);
+
+        Assert.True(jobs.Revoke.Focus(NavigationMethod.Tab));
+        await test.Release(build);
+        Assert.False(jobs.Expanded);
+        Assert.True(jobs.ShowJobs.IsFocused);
+        jobs.Revoke.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal("Export", Assert.Single(test.Jobs.Jobs).Request.Label);
+    });
+
+    [Fact]
+    public Task UnconfirmedReleaseDoesNotPresentRequestedOptionsAsActual() => WithPanel(async (test, panel) =>
+    {
+        var leaseId = await test.Acquire(new { requestId = Guid.NewGuid(), mode = "indefinite", display = true, lid = true });
+        var jobs = Assert.IsType<AgentJobsPanel>(panel.AgentHost.Content);
+        jobs.ShowJobs.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        test.Native.FailRelease = true;
+        try
+        {
+            var result = await test.Call("awake_release", new { leaseId });
+            Assert.True(result.IsError);
+            Assert.Equal(Localization.T("message.restore"), jobs.State.Text);
+            Assert.Null(test.Jobs.LastConfirmed);
+            Assert.Equal(Localization.T("message.restore"), AutomationProperties.GetHelpText(jobs.Revoke));
+        }
+        finally
+        {
+            test.Native.FailRelease = false;
+        }
     });
 
     [Fact]
@@ -331,7 +454,9 @@ public sealed class SharedPanelTests
             using var fixture = new AgentSessionsTests.Fixture();
             fixture.Main.AnimationsEnabled = false;
             fixture.Main.ShowTrayTimer = true;
-            var panel = new SessionPanel(fixture.Main, () => { }, () => { });
+            await using var preferences = new DesktopPreferences(fixture.Main, null, true, () => { },
+                LoginStartup.ForLinux(Path.GetTempPath(), null, null));
+            var panel = new SessionPanel(fixture.Main, () => { }, () => { }) { Preferences = preferences };
             try
             {
                 panel.AttachToTray(new PixelRect(450, 0, 80, 24), menuBarTimer: true);

@@ -11,6 +11,7 @@ using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Media;
 using AmphetamineNet.Services;
+using AmphetamineNet.ViewModels;
 
 namespace AmphetamineNet.Views;
 
@@ -25,9 +26,13 @@ public sealed class CustomDurationWindow : Window
     private readonly Label _label;
     private readonly TextBlock _labelText;
     private readonly TextBlock _validation;
+    private readonly Button _start;
     private readonly TextBlock _startText;
     private readonly TextBlock _cancelText;
     private bool _completed;
+    private readonly MainViewModel? _sessionOwner;
+    private readonly long _revision;
+    private readonly bool _editing;
 
     /// <summary>
     /// Accepted custom duration in minutes
@@ -39,8 +44,19 @@ public sealed class CustomDurationWindow : Window
     /// Creates the custom duration dialog
     /// </summary>
     /// <param name="initialMinutes">Initial minutes shown in the input</param>
-    public CustomDurationWindow(int? initialMinutes)
+    public CustomDurationWindow(int? initialMinutes) : this(initialMinutes, null)
     {
+    }
+
+    /// <summary>Bind the system tray dialog to the current personal session or idle state.</summary>
+    internal static CustomDurationWindow ForSession(MainViewModel main) =>
+        new(main.ActiveDurationMinutes ?? main.CustomDurationMinutes, main);
+
+    private CustomDurationWindow(int? initialMinutes, MainViewModel? sessionOwner)
+    {
+        _sessionOwner = sessionOwner;
+        _revision = sessionOwner?.Session.TimingRevision ?? 0;
+        _editing = sessionOwner?.CanEditSessionTime == true;
         Width = 352;
         SizeToContent = SizeToContent.Height;
         CanResize = false;
@@ -69,10 +85,10 @@ public sealed class CustomDurationWindow : Window
         _input.TextChanged += (_, _) => SetValidation(null);
 
         _startText = new TextBlock { TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
-        var start = new Button { Content = _startText };
-        start.Classes.Add("panel");
-        start.Classes.Add("primary");
-        start.Click += (_, _) => Accept();
+        _start = new Button { Content = _startText };
+        _start.Classes.Add("panel");
+        _start.Classes.Add("primary");
+        _start.Click += (_, _) => Accept();
 
         _cancelText = new TextBlock { TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
         var cancel = new Button { Content = _cancelText };
@@ -80,9 +96,9 @@ public sealed class CustomDurationWindow : Window
         cancel.Click += (_, _) => Complete(null);
 
         var actions = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 8, Margin = new Thickness(0, 5, 0, 0) };
-        Grid.SetColumn(start, 1);
+        Grid.SetColumn(_start, 1);
         actions.Children.Add(cancel);
-        actions.Children.Add(start);
+        actions.Children.Add(_start);
 
         Content = new StackPanel
         {
@@ -97,6 +113,11 @@ public sealed class CustomDurationWindow : Window
 
     protected override void OnOpened(EventArgs e)
     {
+        if (_sessionOwner is not null)
+        {
+            _sessionOwner.MenuChanged += RefreshAvailability;
+            RefreshAvailability();
+        }
         Localization.LanguageChanged += OnLanguageChanged;
         RefreshLanguage();
         if (Classes.Contains("motion") && Content is Control form)
@@ -121,9 +142,42 @@ public sealed class CustomDurationWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _completed = true;
+        if (_sessionOwner is not null)
+        {
+            _sessionOwner.MenuChanged -= RefreshAvailability;
+        }
         Localization.LanguageChanged -= OnLanguageChanged;
         base.OnClosed(e);
     }
+
+    // A delayed Enter must not restart an expired timer, overwrite an extension
+    // or change a new session that appeared while this window was closing.
+    private void RefreshAvailability()
+    {
+        if (_completed || _sessionOwner is not { } main)
+        {
+            return;
+        }
+        if (main.Session.TimingRevision != _revision)
+        {
+            Complete(null);
+            return;
+        }
+
+        // A pending change of screen or power options must not discard the typed value.
+        _start.IsEnabled = CanApply(main);
+        RefreshStartLabel();
+    }
+
+    private bool CanApply(MainViewModel main) =>
+        main.Session.TimingRevision == _revision && (_editing ? main.CanEditSessionTime : main.CanStart);
+
+    internal Task Submission { get; private set; } = Task.CompletedTask;
+
+    // Start the change in the same UI turn as validation, before closing the
+    // dialog can dispatch another edit. The owner observes any async failure.
+    private static async Task SubmitAsync(MainViewModel main, int minutes) =>
+        await main.SetCustomDurationAndStartAsync(minutes);
 
     private void OnDialogKeyDown(object? sender, KeyEventArgs e)
     {
@@ -148,7 +202,7 @@ public sealed class CustomDurationWindow : Window
         _labelText.Text = Localization.T("custom.prompt");
         AutomationProperties.SetName(_label, _labelText.Text);
         AutomationProperties.SetName(_input, _labelText.Text);
-        _startText.Text = Localization.T("menu.start");
+        RefreshStartLabel();
         _cancelText.Text = Localization.T("custom.cancel");
         if (_validation.IsVisible)
         {
@@ -156,9 +210,14 @@ public sealed class CustomDurationWindow : Window
         }
     }
 
+    private void RefreshStartLabel() =>
+        _startText.Text = !_start.IsEnabled && _sessionOwner is { } main
+            ? main.StatusText
+            : Localization.T(_editing ? "mode.save_time" : "menu.start");
+
     private void Accept()
     {
-        if (_completed)
+        if (_completed || _sessionOwner is { } main && !CanApply(main))
         {
             return;
         }
@@ -190,6 +249,10 @@ public sealed class CustomDurationWindow : Window
 
         _completed = true;
         ResultMinutes = minutes;
+        if (minutes is { } value && _sessionOwner is { } main)
+        {
+            Submission = SubmitAsync(main, value);
+        }
         Close();
     }
 }

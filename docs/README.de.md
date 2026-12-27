@@ -94,7 +94,7 @@ Diesen Befehl kannst du unter Windows oder Linux im Quellcodeverzeichnis ausfüh
 
 ### Lokale eigenständige Builds
 
-Die Standardversion des Projekts ist `1.2.0`. Auf einem Mac baut `AmphetamineNet.csproj` die nativen Bibliotheken für den gewählten macOS-RID.
+Die Standardversion des Projekts ist `1.3.0`. Auf einem Mac baut `AmphetamineNet.csproj` die nativen Bibliotheken für den gewählten macOS-RID.
 
 ```bash
 dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 --self-contained true -o publish/osx-arm64
@@ -108,7 +108,7 @@ Starte das Programm aus dem Ausgabeverzeichnis auf dem passenden Betriebssystem 
 ### DMG lokal bauen
 
 ```bash
-version=1.2.0
+version=1.3.0
 
 dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 -o publish/osx-arm64 --self-contained true \
   -p:Version="$version" -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
@@ -130,7 +130,7 @@ packaging/macos/create-app-dmg.sh \
 
 Wähle für jede Version einen einzigen Weg zur Veröffentlichung. Wenn du die Version selbst festlegst, prüfe die Tags auf GitHub und pushe nur den vorgesehenen Tag. Die automatische Erhöhung der Patchnummer erfolgt über einen separaten Push auf `release`.
 
-Zu jedem Paket gehört eine `.sha256sum`-Datei. Für Version `1.2.0` heißen die Archive zum Beispiel `AmphetamineNet-1.2.0-win-x64.zip` und `AmphetamineNet-1.2.0-linux-x64.tar.gz`. Jedes enthält einen Ordner mit der eigenständigen Anwendung. Entpacke das Archiv und starte aus diesem Ordner `AmphetamineNet.exe` unter Windows oder `./AmphetamineNet` unter Linux.
+Zu jedem Paket gehört eine `.sha256sum`-Datei. Für Version `1.3.0` heißen die Archive zum Beispiel `AmphetamineNet-1.3.0-win-x64.zip` und `AmphetamineNet-1.3.0-linux-x64.tar.gz`. Jedes enthält einen Ordner mit der eigenständigen Anwendung. Entpacke das Archiv und starte aus diesem Ordner `AmphetamineNet.exe` unter Windows oder `./AmphetamineNet` unter Linux.
 
 **Hinweis zu macOS:** Die DMGs sind unsigniert (keine Apple Developer ID). Beim ersten Start
 Rechtsklick auf die App → **Öffnen**, um Gatekeepers Warnung vor nicht identifizierten

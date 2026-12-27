@@ -13,7 +13,7 @@ public sealed partial class MainViewModel
 
     internal Func<bool?> ReadPower { get; init; } = SessionSources.IsOnMains;
     internal bool IsPaused => _session.Paused;
-    internal bool IsDeadlineSession => _deadline.HasValue && HasSession;
+    internal bool IsDeadlineSession => _session.Deadline.HasValue && HasSession;
     internal bool IsProcessSession => _process is not null && (IsSessionActive || IsPaused);
     internal bool HasSession => IsSessionActive || IsPaused;
     internal string? ProcessLabel => _process?.Name;
@@ -23,10 +23,15 @@ public sealed partial class MainViewModel
 
     internal bool OnlyOnMains
     {
-        get => _profile?.OnlyOnMains ?? _settings.OnlyOnMains;
+        get => _profile?.OnlyOnMains ?? (HasSession || _session.Busy ? _manualOnlyOnMains : _settings.OnlyOnMains);
         set
         {
-            if (CanStart && _settings.OnlyOnMains != value)
+            if (CanEditSessionPower && _manualOnlyOnMains != value)
+            {
+                _manualOnlyOnMains = value;
+                _ = _session.EditPowerConditionAsync(value ? ReadPower : null);
+            }
+            else if (CanStart && _settings.OnlyOnMains != value)
             {
                 _settings.OnlyOnMains = value;
                 PersistSettings();
@@ -71,10 +76,13 @@ public sealed partial class MainViewModel
         CanStart && deadline > _clock.GetUtcNow() ? StartModeAsync(deadline: deadline) : Task.CompletedTask;
 
     /// <summary>Bind the date when opening the editor. Midnight must not silently add another day.</summary>
-    internal string? ResolveDeadline(DateOnly date, string? time, out DateTimeOffset deadline)
+    internal string? ResolveDeadline(DateOnly date, string? time, out DateTimeOffset deadline,
+        bool allowSeconds = false)
     {
         deadline = default;
-        if (!TimeOnly.TryParseExact(time?.Trim(), ["H:mm", "HH:mm"], CultureInfo.InvariantCulture,
+        string[] formats = allowSeconds ? ["H:mm", "HH:mm", "H:mm:ss", "HH:mm:ss", "H:mm:ss.FFFFFFF", "HH:mm:ss.FFFFFFF"]
+            : ["H:mm", "HH:mm"];
+        if (!TimeOnly.TryParseExact(time?.Trim(), formats, CultureInfo.InvariantCulture,
                 DateTimeStyles.None, out var end))
         {
             return "mode.invalid";
@@ -90,7 +98,8 @@ public sealed partial class MainViewModel
         return deadline > _clock.GetUtcNow() ? null : "mode.invalid";
     }
 
-    private Task StartModeAsync(SessionProfile? profile = null, ProcessChoice? process = null, DateTimeOffset? deadline = null)
+    private Task StartModeAsync(SessionProfile? profile = null, ProcessChoice? process = null,
+        DateTimeOffset? deadline = null, bool? onlyOnMains = null)
     {
         if (!CanChangeOptions)
         {
@@ -100,10 +109,11 @@ public sealed partial class MainViewModel
         _retryProfile = null;
         _process = process;
         _deadline = deadline;
+        _manualOnlyOnMains = onlyOnMains ?? _settings.OnlyOnMains;
         var minutes = profile?.Minutes ?? SelectedDurationMinutes;
         var duration = minutes == 0 || process is not null || deadline.HasValue
             ? (TimeSpan?)null : TimeSpan.FromMinutes(minutes);
         return _session.StartConditionalAsync(Requested, duration, deadline,
-            process is null ? null : process.IsAlive, OnlyOnMains ? ReadPower : null);
+            process is null ? null : process.IsAlive, (profile?.OnlyOnMains ?? _manualOnlyOnMains) ? ReadPower : null);
     }
 }

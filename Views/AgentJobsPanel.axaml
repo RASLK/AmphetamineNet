@@ -4,13 +4,17 @@
     <Border Background="{DynamicResource PanelSecondary}" CornerRadius="13">
         <StackPanel>
             <Button x:Name="ShowJobs" Classes="panel quiet" HorizontalContentAlignment="Stretch">
-                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="9">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="9" Margin="4,0">
                     <Path Classes="icon" Width="18" Height="18" Stroke="{DynamicResource PanelAccent}"
+                          VerticalAlignment="Center"
                           Data="M1 5 L9 1 17 5 9 9 Z M1 9 L9 13 17 9 M1 13 L9 17 17 13" />
-                    <TextBlock x:Name="Summary" Grid.Column="1" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
-                    <TextBlock x:Name="SummaryTime" Grid.Column="2" FontFeatures="tnum" FontWeight="SemiBold"
-                               IsVisible="False" VerticalAlignment="Center" FlowDirection="LeftToRight" />
-                    <Path x:Name="Disclosure" Classes="icon" Grid.Column="3" Width="11" Height="6"
+                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                        <TextBlock x:Name="Summary" TextWrapping="Wrap" FontWeight="SemiBold" />
+                        <TextBlock x:Name="PausedSummary" TextWrapping="Wrap" FontSize="12"
+                                   Foreground="{DynamicResource PanelMuted}" IsVisible="False" />
+                    </StackPanel>
+                    <Path x:Name="Disclosure" Classes="icon" Grid.Column="2" Width="11" Height="6"
+                          VerticalAlignment="Center"
                           Data="M1 1 L6 6 L11 1" />
                 </Grid>
             </Button>
@@ -21,8 +25,12 @@
                     <Button x:Name="Previous" Classes="panel quiet theme-page">
                         <Path Classes="icon" Width="8" Height="12" Data="M7 1 L2 6 L7 11" />
                     </Button>
-                    <TextBlock x:Name="JobName" Grid.Column="1" TextWrapping="Wrap" TextAlignment="Center"
-                               Margin="4,0" VerticalAlignment="Center" FontWeight="SemiBold" />
+                    <StackPanel x:Name="JobSelection" Grid.Column="1" Margin="4,0" VerticalAlignment="Center"
+                                AutomationProperties.LiveSetting="Polite">
+                        <TextBlock x:Name="JobName" TextWrapping="Wrap" TextAlignment="Center" FontWeight="SemiBold" />
+                        <TextBlock x:Name="Position" TextAlignment="Center" FontSize="12"
+                                   Foreground="{DynamicResource PanelMuted}" FlowDirection="LeftToRight" />
+                    </StackPanel>
                     <Button x:Name="Next" Grid.Column="2" Classes="panel quiet theme-page">
                         <Path Classes="icon" Width="8" Height="12" Data="M2 1 L7 6 L2 11" />
                     </Button>

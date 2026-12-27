@@ -43,6 +43,7 @@ internal sealed partial class SessionPanel : Window
         InitializeOptionArt();
         InitializeAppearance();
         InitializeModes();
+        InitializeConfirmation();
 
         ConfigurePreset(Start15, 15);
         ConfigurePreset(Start30, 30);
@@ -64,7 +65,7 @@ internal sealed partial class SessionPanel : Window
         {
             if (CanChooseDuration)
             {
-                if (IsFlyout)
+                if (IsFlyout || _restart)
                 {
                     SelectMode(StartMode.Custom);
                 }
@@ -89,6 +90,7 @@ internal sealed partial class SessionPanel : Window
         {
             if (!main.IsBusy && DisplaySwitch.IsChecked != main.DisplayChecked)
             {
+                ExpectConfirmation(DisplaySwitch);
                 main.ToggleOption(display: true);
             }
         };
@@ -96,6 +98,7 @@ internal sealed partial class SessionPanel : Window
         {
             if (!main.IsBusy && LidSwitch.IsChecked != main.LidChecked)
             {
+                ExpectConfirmation(LidSwitch);
                 main.ToggleOption(display: false);
             }
         };
@@ -139,6 +142,7 @@ internal sealed partial class SessionPanel : Window
             agents.TimeChanged += RefreshAgentCountdown;
         }
         _main.MenuChanged += RefreshState;
+        _main.TimingEdited += OnTimingEdited;
         _main.CountdownChanged += RefreshCountdown;
         _main.AppearanceChanged += ApplyAppearance;
         PropertyChanged += OnWindowChanged;
@@ -160,8 +164,14 @@ internal sealed partial class SessionPanel : Window
         {
             OpenPreferences();
         }
+        // Show resolves pending template and session changes. The platform may
+        // have accepted that resize while the root still has its initial bounds.
+        if (IsFlyout && FlyoutRoot.Bounds.Size != ClientSize)
+        {
+            Arrange(new Rect(ClientSize));
+        }
         base.OnOpened(e);
-        StartTransition(IsFlyout && _screenScale > 0 ? FlyoutRoot : Contents);
+        StartTransition(IsFlyout && _screenScale > 0 ? Header : Contents);
     }
 
     private void DetachPanel()
@@ -173,8 +183,11 @@ internal sealed partial class SessionPanel : Window
         }
         ClosePreferences();
         _main.MenuChanged -= RefreshState;
+        _main.TimingEdited -= OnTimingEdited;
+        CancelConfirmation();
         _main.CountdownChanged -= RefreshCountdown;
         _main.AppearanceChanged -= ApplyAppearance;
+        CancelGalleryPreview();
         PropertyChanged -= OnWindowChanged;
         if (Application.Current is { } app)
         {
@@ -240,6 +253,12 @@ internal sealed partial class SessionPanel : Window
             e.Handled = true;
             SetCompact(false);
         }
+        else if (_restart && !MoreDurations.IsEffectivelyVisible)
+        {
+            e.Handled = true;
+            ToggleRestart();
+            RestartTimer.Focus(NavigationMethod.Tab);
+        }
         else if (_mode != StartMode.Duration)
         {
             if (ProfileHost.Content is not ProfilePicker picker || !picker.CancelEdit())
@@ -254,11 +273,6 @@ internal sealed partial class SessionPanel : Window
             e.Handled = true;
             ShowMore(false);
             More.Focus();
-        }
-        else if (_restart)
-        {
-            e.Handled = true;
-            ToggleRestart();
         }
         else if (IsFlyout)
         {
@@ -297,11 +311,13 @@ internal sealed partial class SessionPanel : Window
         TranslateModes();
         CompactText.Text = Localization.T("panel.compact");
         AutomationProperties.SetName(Compact, CompactText.Text);
+        ToolTip.SetTip(Compact, CompactText.Text);
         AutomationProperties.SetName(Expand, Localization.T("panel.expand"));
         ToolTip.SetTip(Expand, Localization.T("panel.expand") + " (Esc)");
         ShowMore(MoreDurations.IsVisible);
-        SystemLabel.Text = Localization.T("panel.system");
-        SystemStatus.Text = Localization.T("panel.available");
+        UndoMessage.Text = Localization.T("mode.changed");
+        UndoTime.Content = Localization.T("mode.undo");
+        AutomationProperties.SetHelpText(UndoTime, Localization.T("mode.undo_hint"));
         DisplayText.Text = Localization.T("mod.display");
         LidText.Text = Localization.T("mod.closed_lid");
         AutomationProperties.SetLabeledBy(DisplaySwitch, DisplayText);
@@ -356,13 +372,14 @@ internal sealed partial class SessionPanel : Window
         _compact &= _main.IsSessionActive && !_main.IsPartial;
         RefreshAgentJobs(appearance);
         var reviewingJobs = AgentHost is { IsVisible: true, Content: AgentJobsPanel { Expanded: true } };
-        Compact.IsVisible = canPin && !_compact && !appearance && !reviewingJobs;
+        Compact.IsVisible = canPin && !_compact && !appearance && !reviewingJobs && !_restart;
+        SessionTools.IsVisible = Compact.IsVisible;
         Expand.IsVisible = _compact;
         Topmost = (_compact || IsFlyout) && !_main.IsBusy;
         Width = Math.Min(MaxWidth, (_compact ? 320 : 408) + (IsFlyout ? 2 * FrameInset : 0));
         // Shared sessions need a disclosure row and an owner label. Reserve that space
         // in the illustration and gaps, keeping the hit targets at least 44 DIP high.
-        var dense = shared && !appearance && !_compact;
+        var dense = (shared || _restart) && !appearance && !_compact;
         HeaderArt.Height = appearance ? 108 : dense ? 126 : 148;
         HeaderArt.IsVisible = !_compact;
         Header.MinHeight = _compact ? 0 : HeaderArt.Height;
@@ -372,8 +389,11 @@ internal sealed partial class SessionPanel : Window
         HeaderText.Margin = _compact ? new Thickness(16, 11, 54, 11)
             : appearance ? new Thickness(22, 9, 108, 14)
             : dense ? new Thickness(22, 6, 112, 16)
-            : reserveDeadlineDetail ? new Thickness(22, 7, 136, 9)
-            : new Thickness(22, 14, 136, 20);
+            : reserveDeadlineDetail ? new Thickness(22, 7, 116, 15)
+            : new Thickness(22, 14, 115, 20);
+        LanguagePicker.IsVisible = Preferences is null;
+        PreferencesButton.IsVisible = Preferences is not null;
+        FooterActions.ColumnDefinitions[2].Width = Preferences is null ? GridLength.Auto : GridLength.Star;
         Footer.IsVisible = !_compact && !appearance && _mode != StartMode.Profiles;
         PanelBody.Spacing = _compact ? 3 : dense || _mode == StartMode.Process ? 5 : IsFlyout ? 8 : 12;
         // The lower edge remains clear when profiles or preferences scroll over the artwork.
@@ -384,7 +404,8 @@ internal sealed partial class SessionPanel : Window
         PersonalTitle.IsVisible = shared && !appearance && (_main.HasSession || !_compact && _main.CanStart);
         PersonalTitle.Text = PersonalTitle.IsVisible ? _main.PersonalTitle : null;
         UpdateSky();
-        Options.IsVisible = !reviewingJobs && !_compact && !appearance && !_main.NeedsRecovery && !_main.IsPaused && _mode != StartMode.Profiles &&
+        Options.IsVisible = !reviewingJobs && !_compact && !appearance && !_main.NeedsRecovery &&
+            (!_main.IsPaused || _main.CanEditSessionPower) && _mode != StartMode.Profiles &&
             (!_main.IsBusy || _main.IsSessionActive);
         if (!Options.IsVisible)
         {
@@ -414,15 +435,9 @@ internal sealed partial class SessionPanel : Window
 
     private void RefreshState()
     {
-        // Updating an option keeps the active session and the editor's draft.
-        if (!_main.IsSessionActive || _compact || _main.IsPartial || _main.Session.Cancelling)
-        {
-            _restart = false;
-        }
-        if (!_main.CanStart && !_restart && _mode != StartMode.Duration)
-        {
-            ResetMode();
-        }
+        RefreshSessionEditor();
+        ModeGrid.ColumnDefinitions[2].Width = ModeGrid.ColumnDefinitions[3].Width =
+            _restart ? new GridLength(0) : GridLength.Star;
         if (_main.IsBusy || (_main.CanRetry && _lastState?.Partial != _main.IsPartial))
         {
             AppearancePage.IsVisible = false;
@@ -433,6 +448,7 @@ internal sealed partial class SessionPanel : Window
         RefreshHeader(error);
         RefreshOptions();
         RefreshActions();
+        RefreshConfirmation();
         RefreshProgress();
     }
 
@@ -473,7 +489,8 @@ internal sealed partial class SessionPanel : Window
             return;
         }
         var hasScene = _readNativePreview is not null && frame.Scene >= 0;
-        var basis = frame with { Glow = 0, Hover = 0, Scene = hasScene ? 0 : -1, LidPose = -1, LightPose = -1 };
+        var basis = frame with { Glow = 0, Hover = 0, Scene = hasScene ? 0 : -1,
+            LidPose = -1, LightPose = -1, MainsPose = -1, Blend = null };
         if (basis != _previewBasis)
         {
             ClearPreview();
@@ -481,7 +498,7 @@ internal sealed partial class SessionPanel : Window
             RefreshSwatches();
         }
         // Keep both native loops, plus one replaceable frame for all transitions.
-        var transient = hasScene && (frame.LidPose >= 0 || frame.LightPose >= 0 ||
+        var transient = hasScene && (frame.LidPose >= 0 || frame.LightPose >= 0 || frame.MainsPose >= 0 || frame.Blend.HasValue ||
             frame.Hover is > 0 and < TrayFrame.Lift);
         var index = !hasScene ? frame.Hover * (TrayFrame.Peak + 1) + frame.Glow
             : transient ? TransientPreview
@@ -514,6 +531,7 @@ internal sealed partial class SessionPanel : Window
         RefreshPreview();
         var visual = _main.TrayVisual;
         var shared = _main.HasAgentJobs;
+        var secondaryPage = AppearancePage.IsVisible || PreferencesHost.IsVisible;
         if (shared)
         {
             RefreshSharedHeader();
@@ -527,7 +545,7 @@ internal sealed partial class SessionPanel : Window
                 : _main.IsSessionActive && !_main.IsTimedSession && _main.ProfileName is null && !_main.OnlyOnMains
                     ? _main.ActiveOptionsText
                 : _main.Session.Phase == SessionPhase.Idle ? _main.NextOptionsText : _main.DetailText;
-            SessionDetail.IsVisible = !AppearancePage.IsVisible && !error && !string.IsNullOrEmpty(SessionDetail.Text);
+            SessionDetail.IsVisible = !secondaryPage && !error && !string.IsNullOrEmpty(SessionDetail.Text);
         }
         error |= visual.Mark == TrayMark.Recovery;
         SessionError.Text = _main.ErrorText;
@@ -546,7 +564,14 @@ internal sealed partial class SessionPanel : Window
                 : _main.IsPaused ? Localization.T("mode.resume")
                 : _main.IsProcessSession ? _main.ProcessLabel
                 : _main.IsSessionActive ? Localization.FormatDuration(0)
-                : Localization.T("panel.start_for");
+                : secondaryPage ? Localization.T(PreferencesHost.IsVisible ? "prefs.title" : "theme.title")
+                : Localization.T(_mode switch
+                {
+                    StartMode.Deadline => "panel.until_title",
+                    StartMode.Process => "panel.process_title",
+                    StartMode.Profiles => "panel.profile_title",
+                    _ => "panel.start_for",
+                });
             ShowHeading(text, countdown);
         }
     }
@@ -554,9 +579,9 @@ internal sealed partial class SessionPanel : Window
     private void RefreshSharedHeader()
     {
         var overview = _main.SharedProtection;
-        SessionStatus.Text = overview.Active ? overview.Status : Localization.T("agents.more");
-        SessionDetail.Text = overview.Active ? overview.Detail : _main.AgentSummary;
-        SessionDetail.IsVisible = !AppearancePage.IsVisible;
+        SessionStatus.Text = overview.Active ? overview.Status : Localization.T("shared.total");
+        SessionDetail.Text = overview.Active ? overview.Detail : null;
+        SessionDetail.IsVisible = overview.Active && !AppearancePage.IsVisible && !PreferencesHost.IsVisible;
         ShowHeading(overview.Active ? overview.Computer.Text : overview.Status,
             overview.Visual.Mark == TrayMark.Timed);
     }
@@ -572,7 +597,7 @@ internal sealed partial class SessionPanel : Window
         {
             ResetCountdownHeight();
             SessionHeading.LineHeight = double.NaN;
-            SessionHeading.FontSize = 25;
+            SessionHeading.FontSize = _main.CanStart && !_main.HasAgentJobs ? 22 : 25;
             SessionHeading.Text = text;
         }
         SessionStatus.IsVisible = SessionHeading.Text != SessionStatus.Text;
@@ -582,7 +607,7 @@ internal sealed partial class SessionPanel : Window
     /// format use a larger size without measuring or padding the string on every tick.</summary>
     private void ShowCountdown(string text)
     {
-        var small = _compact || AppearancePage.IsVisible || _main.HasAgentJobs;
+        var small = _compact || AppearancePage.IsVisible || PreferencesHost.IsVisible || _main.HasAgentJobs || _restart;
         var lineHeight = small ? 52 : 68;
         var fontSize = text.Length switch
         {
@@ -605,7 +630,8 @@ internal sealed partial class SessionPanel : Window
 
     private void RefreshOptions()
     {
-        SystemRow.IsVisible = !_main.HasAgentJobs && _main.IsSessionActive && !_main.NeedsRecovery;
+        DisplayRow.IsVisible = !_main.IsPaused;
+        LidRow.IsVisible = !_main.IsPaused && _main.SupportsClosedLid;
         DisplaySwitch.IsEnabled = LidSwitch.IsEnabled = !_main.IsBusy && !_main.NeedsRecovery;
         // While the system is processing a click keep the knob at the requested position.
         // Only a completed response can confirm or roll back the selection.
@@ -620,7 +646,7 @@ internal sealed partial class SessionPanel : Window
         ShowOptionMismatch(DisplaySwitch, DisplayWarning, DisplayHint, _main.PreventDisplaySleep, _main.EffectiveDisplay);
         ShowOptionMismatch(LidSwitch, LidWarning, LidHint, _main.AllowClosedLid, _main.EffectiveLid);
         var dense = _mode == StartMode.Process;
-        var tight = dense || _main.HasAgentJobs;
+        var tight = dense || _main.HasAgentJobs || _restart;
         DisplayRow.MinHeight = LidRow.MinHeight = tight ? 44 : 55;
         PowerRow.MinHeight = tight ? 44 : 52;
         PowerHint.IsVisible = !dense;
@@ -636,21 +662,26 @@ internal sealed partial class SessionPanel : Window
         QuickActions.IsEnabled = StartTime.IsEnabled = CanChooseDuration;
         AppearanceButton.IsEnabled = !_main.IsBusy;
         ExtendSession.IsVisible = _main.CanExtend;
-        StopSession.IsVisible = _main.HasSession && !_main.IsBusy;
+        StopSession.IsVisible = _main.CanStop;
         var stop = Localization.T(_main.HasAgentJobs ? "shared.stop" : "menu.stop");
+        StopText.Text = stop;
+        var afterStop = _main.HasAgentJobs && StopSession.IsVisible ? _main.AgentProtectionAfterManualStop : "";
+        RemainingProtection.Text = afterStop;
+        RemainingProtection.IsVisible = afterStop.Length > 0;
+        AutomationProperties.SetHelpText(StopSession, afterStop);
         AutomationProperties.SetName(StopSession, stop);
-        ToolTip.SetTip(StopSession, stop);
+        ToolTip.SetTip(StopSession, afterStop.Length > 0 ? afterStop : stop);
         ActiveActions.IsVisible = ExtendSession.IsVisible || StopSession.IsVisible;
-        // Keep session controls available in settings, but reserve the accent for Done.
-        var highlight = !AppearancePage.IsVisible && !_main.CanRetry;
+        var highlight = !_main.CanRetry && !_restart;
         ExtendSession.Classes.Set("primary", highlight);
         StopSession.Classes.Set("primary", !ExtendSession.IsVisible && highlight);
         CancelSession.IsVisible = _main.CanCancel;
         CancelText.Text = _main.CancelText;
         RetryActions.IsVisible = RetrySession.IsVisible = _main.CanRetry;
         KeepApplied.IsVisible = _main.CanRetry && _main.IsPartial && !_main.PendingLidRestore;
-        RetryText.Text = Localization.T(_main.NeedsRecovery ? "panel.recover" : "panel.retry");
-        SessionActions.IsVisible = ActiveActions.IsVisible || CancelSession.IsVisible || RetrySession.IsVisible;
+        RetryText.Text = _main.RetryLabel;
+        SessionActions.IsVisible = !AppearancePage.IsVisible &&
+            (ActiveActions.IsVisible || CancelSession.IsVisible || RetrySession.IsVisible);
     }
 
     private void ShowOptionMismatch(ToggleSwitch toggle, TextBlock warning, TextBlock hint, bool requested, bool applied)
@@ -697,10 +728,15 @@ internal sealed partial class SessionPanel : Window
 
     private void RefreshAgentJobs(bool otherPage)
     {
+        var restoreFocus = !_main.HasAgentJobs && AgentHost.Content is AgentJobsPanel { ContainsFocus: true };
         AgentHost.IsVisible = !otherPage && _main.HasAgentJobs;
         if (!_main.HasAgentJobs)
         {
             AgentHost.Content = null;
+            if (restoreFocus)
+            {
+                AppearanceButton.Focus(NavigationMethod.Tab);
+            }
         }
         else if (AgentHost.IsVisible)
         {
@@ -724,7 +760,7 @@ internal sealed partial class SessionPanel : Window
 
     private void DrawProgress(double? progress)
     {
-        Terrain.SetScene(_main.Theme == "system" ? TrayAnimator.SystemTheme : _main.Theme, progress);
+        Terrain.SetScene(SceneTheme, progress);
         Winter.Progress = progress;
         Surround.SetDepth(progress);
         var showProgress = !_compact && progress.HasValue && !_main.IsBusy && !_main.NeedsRecovery;

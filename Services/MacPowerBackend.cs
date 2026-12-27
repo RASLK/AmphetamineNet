@@ -65,6 +65,7 @@ internal sealed class MacPowerBackend : IMacPowerBackend
         }
     }
 
+    // IOPM.h documents this property as absent on Macs without a physical lid.
     public bool? ReadLidClosed() => ReadRegistryBoolean("AppleClamshellState");
 
     public MacSleepState ReadSleepState() => new(ReadConfiguredSleepDisabled(), ReadRegistryBoolean(SleepDisabledKey, false));

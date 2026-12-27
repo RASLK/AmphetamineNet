@@ -10,6 +10,62 @@ public sealed class MacKeepAwakeServiceTests
     private static readonly AwakeOptions WithClosedLid = new(true, false);
     private static readonly AwakeOptions WithDisplay = new(false, true);
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(null, false)]
+    public void ClosedLidSupportDependsOnThePresenceOfAPhysicalLid(bool? lidClosed, bool supported)
+    {
+        var power = new FakePower { LidClosed = lidClosed };
+        using var provider = CreateProvider(power);
+
+        Assert.Equal(supported, provider.SupportsClosedLid);
+        Assert.Equal(supported, provider.SupportsClosedLid);
+        Assert.Equal(1, power.LidReads);
+        Assert.Equal(lidClosed, provider.IsLidClosed());
+    }
+
+    [Fact]
+    public void DesktopMacKeepsSystemAndDisplayAssertionsWhenAskedForClosedLidProtection()
+    {
+        var power = new FakePower { LidClosed = null, SleepState = new(true, true) };
+        var journal = new MemoryJournal();
+        using var provider = new MacKeepAwakeService(power, new ManualClock(), journal);
+        Assert.Equal(new AppliedAwakeOptions(false, true), provider.Apply(WithDisplay, default));
+        Assert.Equal(0, power.LidReads);
+        var assertionIds = power.Assertions.Keys.ToArray();
+
+        Assert.Equal(new AppliedAwakeOptions(false, true), provider.Apply(WithDisplay with { AllowClosedLid = true }, default));
+        Assert.Equal(assertionIds, power.Assertions.Keys);
+        Assert.Equal(3, power.CreateAttempts);
+        Assert.Equal(0, power.SleepReads);
+        Assert.Equal(0, power.AuthorizationAttempts);
+        Assert.Empty(power.SleepWrites);
+        Assert.Empty(power.ClamshellWrites);
+        Assert.Equal(MacSleepRecoveryEntry.None, journal.Read());
+
+        provider.Release();
+        Assert.Empty(power.Assertions);
+    }
+
+    [Fact]
+    public void DesktopMacCanRestoreSleepFromAnOldRecoveryRecordWithoutCheckingTheLid()
+    {
+        var power = new FakePower { LidClosed = null, SleepState = new(true, true) };
+        var journal = new MemoryJournal();
+        journal.Save(MacSleepRecoveryEntry.Settled);
+        using var provider = new MacKeepAwakeService(power, new ManualClock(), journal);
+
+        Assert.Equal(MacSleepRecoveryStatus.DecisionRequired, provider.CheckSleepRecovery());
+        Assert.Equal(MacSleepRecoveryStatus.None, provider.ResolveSleepRecovery(restoreSleep: true));
+        Assert.Equal(new MacSleepState(false, false), power.SleepState);
+        Assert.Equal(MacSleepRecoveryEntry.None, journal.Read());
+        Assert.Equal(0, power.LidReads);
+        Assert.Equal(0, power.AuthorizationAttempts);
+        Assert.Equal(new[] { false }, power.SleepWrites);
+        Assert.Empty(power.ClamshellWrites);
+    }
+
     [Fact]
     public void ChangingDisplayProtectionKeepsTheOriginalSystemAssertions()
     {
@@ -785,8 +841,10 @@ public sealed class MacKeepAwakeServiceTests
         public int CreateAttempts { get; private set; }
         public int AuthorizationAttempts { get; private set; }
         public int CloseCalls { get; private set; }
+        public int LidReads { get; private set; }
         public int SleepReads { get; private set; }
         public string? RejectAssertion { get; set; }
+        public bool? LidClosed { get; init; } = false;
         public MacSleepState SleepState { get; set; } = new(false, false);
         public MacSleepState? NextSleepRead { get; set; }
         public bool HasPendingCommand { get; set; }
@@ -811,7 +869,13 @@ public sealed class MacKeepAwakeServiceTests
         }
 
         public void ReleaseAssertion(uint id) => Assert.True(Assertions.Remove(id));
-        public bool? ReadLidClosed() => false;
+
+        public bool? ReadLidClosed()
+        {
+            LidReads++;
+            return LidClosed;
+        }
+
         public MacSleepState ReadSleepState()
         {
             SleepReads++;

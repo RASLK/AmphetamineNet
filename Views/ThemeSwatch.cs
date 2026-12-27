@@ -12,8 +12,9 @@ internal sealed class ThemeSwatch : Border
 {
     private readonly ThemeVariantScope _scope = new();
     private readonly Image _icon;
-    private readonly Viewbox _viewport = new() { Stretch = Stretch.Fill };
+    private readonly Viewbox _viewport = new() { Stretch = Stretch.Fill, Classes = { "theme-scene" } };
     private Landscape? _landscape;
+    private readonly WinterScene _headerWinter;
     private WinterScene? _winter;
     private TrayFrame? _frame;
     private string? _sceneKey;
@@ -21,8 +22,9 @@ internal sealed class ThemeSwatch : Border
 
     internal double PhaseSeconds { get; private set; }
 
-    internal ThemeSwatch(bool system)
+    internal ThemeSwatch(bool system, WinterScene headerWinter)
     {
+        _headerWinter = headerWinter;
         Height = system ? 29 : 42;
         Width = system ? 55 : double.NaN;
         ClipToBounds = true;
@@ -60,7 +62,7 @@ internal sealed class ThemeSwatch : Border
         double? remaining = frame.Visual.Mark == TrayMark.Timed ? (double)frame.Level / TrayFrame.Steps : null;
         if (key == "newyear")
         {
-            _winter ??= new WinterScene { Width = 210, Height = 148 };
+            _winter ??= _headerWinter.CreatePreview();
             _winter.IsAwake = frame.Running;
             _winter.Progress = remaining;
             _viewport.Child = _winter;

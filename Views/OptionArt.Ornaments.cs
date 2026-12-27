@@ -7,16 +7,15 @@ internal sealed partial class OptionArt
 {
     private static readonly IPen LightRipple = Stroke(0xCD9BD2DD, 0.7);
     private static readonly IBrush LitOwlEye = Ink(0xFFFFCF78);
+    private static readonly Matrix LidMount = Matrix.CreateScale(1.15, 1.15) * Matrix.CreateTranslation(4.7, 3.75);
+    private static readonly Matrix PowerMount = Matrix.CreateScale(0.72, 0.72) * Matrix.CreateTranslation(19.2, 4.65);
     private static readonly Point[] CityOrnamentWindows =
         [new(8.15, 11.6), new(12.55, 9.55), new(15.15, 11.65), new(18.65, 6.55), new(21.3, 9.1), new(18.65, 11.75), new(25.15, 12.35)];
 
     private void DrawOrnament(DrawingContext context)
     {
         var ornament = Ornaments[_theme] ??= PaintOrnament(_theme);
-        var power = _kind == OptionKind.Power;
-        var scale = power ? 0.72 : 1.15;
-        var anchor = power ? new Point(19.2, 4.65) : new Point(4.7, 3.75);
-        using var mount = context.PushTransform(Matrix.CreateScale(scale, scale) * Matrix.CreateTranslation(anchor.X, anchor.Y));
+        using var mount = context.PushTransform(_kind == OptionKind.Power ? PowerMount : LidMount);
         var travel = _hover * _phase;
         ornament.Body.Draw(context);
         switch (_theme)

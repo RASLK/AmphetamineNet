@@ -94,7 +94,7 @@ Exécutez cette commande depuis le répertoire des sources sous Windows ou Linux
 
 ### Builds locaux autonomes
 
-La version par défaut du projet est `1.2.0`. Sur Mac, `AmphetamineNet.csproj` compile les bibliothèques natives pour le RID macOS choisi.
+La version par défaut du projet est `1.3.0`. Sur Mac, `AmphetamineNet.csproj` compile les bibliothèques natives pour le RID macOS choisi.
 
 ```bash
 dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 --self-contained true -o publish/osx-arm64
@@ -108,7 +108,7 @@ Lancez l’exécutable depuis son répertoire de sortie sur le système et l’a
 ### Construire un DMG en local
 
 ```bash
-version=1.2.0
+version=1.3.0
 
 dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 -o publish/osx-arm64 --self-contained true \
   -p:Version="$version" -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
@@ -130,7 +130,7 @@ packaging/macos/create-app-dmg.sh \
 
 Choisissez un seul mode de publication par version. Si vous choisissez la version manuellement, vérifiez les tags sur GitHub et poussez uniquement le tag voulu. L’incrément automatique du numéro de correctif passe par un push distinct vers `release`.
 
-Chaque paquet est accompagné d’un fichier `.sha256sum`. Pour la version `1.2.0`, les archives sont par exemple `AmphetamineNet-1.2.0-win-x64.zip` et `AmphetamineNet-1.2.0-linux-x64.tar.gz`. Chacune contient un dossier avec une version autonome de l’application. Extrayez l’archive et lancez `AmphetamineNet.exe` sous Windows ou `./AmphetamineNet` sous Linux depuis ce dossier.
+Chaque paquet est accompagné d’un fichier `.sha256sum`. Pour la version `1.3.0`, les archives sont par exemple `AmphetamineNet-1.3.0-win-x64.zip` et `AmphetamineNet-1.3.0-linux-x64.tar.gz`. Chacune contient un dossier avec une version autonome de l’application. Extrayez l’archive et lancez `AmphetamineNet.exe` sous Windows ou `./AmphetamineNet` sous Linux depuis ce dossier.
 
 **Remarque macOS :** les DMG ne sont pas signés (pas d'Apple Developer ID). Au premier
 lancement, effectuez un clic droit sur l'application → **Ouvrir** pour contourner l'avertissement

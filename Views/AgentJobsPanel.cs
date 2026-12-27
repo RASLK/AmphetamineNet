@@ -2,7 +2,9 @@ using AmphetamineNet.Services;
 using AmphetamineNet.ViewModels;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using static AmphetamineNet.Services.Localization;
 
 namespace AmphetamineNet.Views;
@@ -16,6 +18,8 @@ internal sealed partial class AgentJobsPanel : UserControl
     private readonly Action<Control> _transition;
     private AgentSessions.Job? _selected;
     internal bool Expanded => Details.IsVisible;
+    internal bool ContainsFocus => TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is Control focused &&
+        this.IsVisualAncestorOf(focused);
 
     internal AgentJobsPanel(MainViewModel main, Action<Control> transition)
     {
@@ -25,14 +29,26 @@ internal sealed partial class AgentJobsPanel : UserControl
         InitializeComponent();
         ShowJobs.Click += (_, _) =>
         {
-            SetExpanded(!Details.IsVisible);
+            if (Expanded)
+            {
+                Collapse();
+            }
+            else
+            {
+                SetExpanded(true);
+            }
         };
         Previous.Click += (_, _) => Move(-1);
         Next.Click += (_, _) => Move(1);
+        Details.KeyDown += OnDetailsKeyDown;
         Revoke.Click += async (_, _) =>
         {
-            if (_selected is { } job)
+            if (Expanded && Revoke.IsEnabled && _selected is { } job)
             {
+                if (Revoke.IsFocused)
+                {
+                    ShowJobs.Focus(NavigationMethod.Tab);
+                }
                 await _agents.RevokeAsync(job);
             }
         };
@@ -47,14 +63,34 @@ internal sealed partial class AgentJobsPanel : UserControl
 
     internal void Collapse()
     {
+        QuitHint.IsVisible = false;
+        ShowJobs.Focus(NavigationMethod.Tab);
         SetExpanded(false);
-        ShowJobs.Focus();
+    }
+
+    private void OnDetailsKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.KeyModifiers != KeyModifiers.None || !Previous.IsFocused && !Next.IsFocused)
+        {
+            return;
+        }
+        var rtl = FlowDirection == FlowDirection.RightToLeft;
+        if (e.Key == (rtl ? Key.Right : Key.Left))
+        {
+            Move(-1);
+            e.Handled = true;
+        }
+        else if (e.Key == (rtl ? Key.Left : Key.Right))
+        {
+            Move(1);
+            e.Handled = true;
+        }
     }
 
     private void Move(int by)
     {
         var jobs = _agents.Jobs;
-        if (jobs.Count > 1)
+        if (jobs.Count > 1 && !Revoke.IsPressed)
         {
             var index = IndexOfSelection();
             _selected = jobs[(index + jobs.Count + by) % jobs.Count];
@@ -79,7 +115,7 @@ internal sealed partial class AgentJobsPanel : UserControl
     {
         Details.IsVisible = QuitHint.IsVisible = true;
         Refresh();
-        ShowJobs.Focus();
+        ShowJobs.Focus(NavigationMethod.Tab);
     }
 
     internal void Refresh()
@@ -90,84 +126,110 @@ internal sealed partial class AgentJobsPanel : UserControl
             return;
         }
         var index = IndexOfSelection();
-        if (index < 0 && _selected is not null)
+        if (index < 0 && _selected is { } previous)
         {
-            // Do not turn a pending click for an expired job into a revocation of its neighbour.
-            Details.IsVisible = false;
-            ShowJobs.Focus();
+            if (Expanded)
+            {
+                // Disarm a release for the old selection even if Stopping already cleared its focus.
+                if (ContainsFocus)
+                {
+                    ShowJobs.Focus(NavigationMethod.Tab);
+                }
+                Details.IsVisible = false;
+            }
+            index = 0;
+            while (index < jobs.Count - 1 && jobs[index].Number < previous.Number)
+            {
+                index++;
+            }
         }
         index = Math.Max(index, 0);
         _selected = jobs[index];
         var label = _selected.Request.Label ?? _selected.Current.Profile;
-        Summary.Text = !Expanded && jobs.Count == 1 && _selected.Session.IsActive && !string.IsNullOrEmpty(label)
-            ? $"{T("agents.more")} · {label}" : _main.AgentSummary;
+        Summary.Text = _main.AgentSummary;
         AutomationProperties.SetName(ShowJobs, $"{Summary.Text} · {T(Expanded ? "shared.collapse" : "shared.expand")}");
         Disclosure.RenderTransform = Expanded ? ExpandedArrow : null;
-        SummaryTime.IsVisible = !Expanded && jobs.Count == 1 && _main.HasSession &&
-            _selected.Session.IsActive && _selected.Session.EndsAt.HasValue;
-        RefreshTime();
-        if (!Details.IsVisible)
+        var pausedSummary = _main.AgentPauseSummary;
+        PausedSummary.Text = pausedSummary;
+        PausedSummary.IsVisible = pausedSummary.Length != 0;
+        AutomationProperties.SetHelpText(ShowJobs, pausedSummary);
+        if (!Expanded)
         {
             return;
         }
         QuitHint.Text = T("agents.exit");
         var session = _selected.Session;
-        var name = label ?? T("agents.more");
-        JobName.Text = $"#{_selected.Number} · {name}";
-        Previous.IsVisible = Next.IsVisible = jobs.Count > 1;
-        AutomationProperties.SetName(Previous, $"{T("agents.more")} {(index + jobs.Count - 1) % jobs.Count + 1}/{jobs.Count}");
-        AutomationProperties.SetName(Next, $"{T("agents.more")} {(index + 1) % jobs.Count + 1}/{jobs.Count}");
-        State.Text = T(session.Phase switch
+        JobName.Text = label is null ? string.Format(T("agents.job"), _selected.Number) : $"#{_selected.Number} · {label}";
+        if (jobs.Count == 1 && (Previous.IsFocused || Next.IsFocused))
         {
-            SessionPhase.Starting => "status.starting",
-            SessionPhase.Updating => "status.updating",
-            SessionPhase.Stopping => "status.stopping",
-            SessionPhase.Paused => session.AwaitingPowerStatus ? "prefs.unknown" : "mode.resume",
-            SessionPhase.Recovery => "message.restore",
-            _ when session.Partial => "status.partial",
-            _ => "status.active"
-        });
+            ShowJobs.Focus(NavigationMethod.Tab);
+        }
+        Previous.IsVisible = Next.IsVisible = jobs.Count > 1;
+        Position.IsVisible = jobs.Count > 1;
+        Position.Text = $"{index + 1} / {jobs.Count}";
+        AutomationProperties.SetName(Previous, T("agents.previous"));
+        AutomationProperties.SetName(Next, T("agents.next"));
+        AutomationProperties.SetName(JobSelection, Position.IsVisible ? $"{JobName.Text} · {Position.Text}" : JobName.Text);
+        State.Text = session.Phase switch
+        {
+            SessionPhase.Starting => T("status.starting"),
+            SessionPhase.Updating => T("status.updating"),
+            SessionPhase.Stopping => T("status.stopping"),
+            SessionPhase.Paused => $"{T("mode.paused")} · {T(session.AwaitingPowerStatus ? "prefs.unknown" : "mode.resume")}",
+            SessionPhase.Recovery => T("message.restore"),
+            _ when session.Partial => T("status.partial"),
+            _ => T("status.active")
+        };
         if (session.IsActive)
         {
-            var prefix = session is { Phase: SessionPhase.Active, Partial: false } ? "" : State.Text + " · ";
-            State.Text = prefix + T(_selected.Display ? "detail.display" : _selected.Lid ? "shared.computer" : "detail.system") +
-                (_selected.Lid ? " · " + T("shared.lid") : "");
-        }
-        else if (session.Phase == SessionPhase.Recovery)
-        {
-            if (_agents.LastConfirmed is { } actual)
+            if (_agents.LastConfirmed is null)
             {
-                State.Text = string.Format(T("agents.unconfirmed"), T(actual.DisplayAwake ? "detail.display" : "detail.system") +
-                    (actual.ClosedLid ? " · " + T("detail.lid") : ""));
+                State.Text = T("status.await");
             }
             else
             {
-                State.Text = string.Format(T("agents.unconfirmed"), T(session.Options.PreventDisplaySleep
-                    ? "detail.display" : "detail.system") + (session.Options.AllowClosedLid ? " · " + T("detail.lid") : ""));
+                var actual = MainViewModel.FormatProtectionScope(_selected.Display, _selected.Lid);
+                State.Text = session is { Phase: SessionPhase.Active, Partial: false } ? actual : $"{State.Text} · {actual}";
+                if (MainViewModel.AgentJobWarning(_selected) is { } reason)
+                {
+                    State.Text += "\n" + reason;
+                }
             }
+        }
+        else if (session.Phase == SessionPhase.Recovery && _agents.LastConfirmed is { } confirmed)
+        {
+            State.Text = string.Format(T("agents.unconfirmed"),
+                MainViewModel.FormatProtectionScope(confirmed.DisplayAwake, confirmed.ClosedLid));
         }
         RevokeText.Text = T(session.Phase == SessionPhase.Recovery ? "panel.retry" : "agents.stop");
         AutomationProperties.SetName(Revoke, $"{RevokeText.Text} · {JobName.Text}");
-        Revoke.IsEnabled = !session.Cancelling && session.Phase != SessionPhase.Stopping;
+        var help = T(session.Phase == SessionPhase.Recovery ? "message.restore" : "agents.release_hint");
+        ToolTip.SetTip(Revoke, help);
+        AutomationProperties.SetHelpText(Revoke, help);
+        var canRevoke = !session.Cancelling && session.Phase != SessionPhase.Stopping;
+        if (!canRevoke && Revoke.IsFocused)
+        {
+            ShowJobs.Focus(NavigationMethod.Tab);
+        }
+        Revoke.IsEnabled = canRevoke;
+        RefreshTime();
     }
 
     internal void RefreshTime(AwakeSession? changed = null)
     {
-        if (_selected is not { } job || changed is not null && job.Session != changed)
+        if (!Expanded || _selected is not { } job || changed is not null && job.Session != changed)
         {
             return;
         }
         var session = job.Session;
-        if (SummaryTime.IsVisible && session.Remaining is { } remaining)
-        {
-            SummaryTime.Text = FormatRemaining(remaining);
-        }
-        if (Details.IsVisible)
-        {
-            Timing.IsVisible = session.IsActive || session.Paused;
-            Timing.Text = (job.Current.Mode == "process" ? T("mode.process_end")
-                : session.Remaining is { } left ? FormatRemaining(left) : FormatDuration(0)) +
-                (job.OnMains ? " · " + T("profile.only_mains") : "");
-        }
+        var titleHasTiming = session.IsActive && _agents.Jobs.Count == 1 && !_main.IsSessionActive &&
+            !_main.NeedsRecovery && _agents.LastConfirmed.HasValue;
+        var timing = (session.IsActive || session.Paused) && !titleHasTiming
+            ? job.Current.Mode == "process" ? T("mode.process_end")
+              : session.Remaining is { } left ? FormatRemaining(left) : FormatDuration(0)
+            : null;
+        var mains = job.OnMains && session.IsActive ? T("profile.only_mains") : null;
+        Timing.IsVisible = timing is not null || mains is not null;
+        Timing.Text = timing is not null && mains is not null ? $"{timing} · {mains}" : timing ?? mains;
     }
 }

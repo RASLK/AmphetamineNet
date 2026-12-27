@@ -16,16 +16,18 @@ internal sealed partial class SessionPanel
     private const int ThemeColumns = 3;
     private const int ThemesPerPage = 2 * ThemeColumns;
     private static readonly string[] ThemeKeys = Appearance.Themes.Where(key => key != "system").ToArray();
-    private static int ThemePageCount => Math.Max(1, (ThemeKeys.Length + ThemesPerPage - 1) / ThemesPerPage);
+    private string[] GalleryKeys => _gallerySection == GallerySection.Favorites ? _favoriteThemeKeys : ThemeKeys;
+    private int ThemePageCount => Math.Max(1, (GalleryKeys.Length + ThemesPerPage - 1) / ThemesPerPage);
     // The first slot follows the system. The other slots stay attached while the page changes.
-    private readonly List<(Button Button, TextBlock Name, ThemeSwatch Preview)> _swatches = new(ThemesPerPage + 1);
+    private readonly List<(ChoiceButton Button, TextBlock Name, ThemeSwatch Preview, Button? Favorite)> _swatches =
+        new(ThemesPerPage + 1);
     private readonly DispatcherTimer _frames = new();
     private readonly Stopwatch _sceneTime = new();
     private long? _firstFrame;
+    private int _paletteDuration;
     private Control? _entering;
     private string? _appliedTheme;
     private TranslateTransform? _slide;
-    private ScaleTransform? _unfold;
     private double _initialHeightScale;
     private long? _resizeStart;
     private double? _extensionStart;
@@ -33,9 +35,11 @@ internal sealed partial class SessionPanel
     private (SessionPhase Phase, bool Partial, DateTimeOffset? End, bool Display, bool Lid, TrayVisual Visual)? _lastState;
     private int _themePage = -1;
 
+    private bool IsGalleryTransition => _entering == ThemeChoices || _entering == ThemeGallery ||
+        _entering == PersonalizationOptions;
     private bool InTransition => _entering is not null || OutgoingTheme.IsVisible;
 
-    private void CreateSwatch(string key, Button button)
+    private void CreateSwatch(string key, ChoiceButton button)
     {
         var system = key == "system";
         var name = new TextBlock
@@ -44,7 +48,7 @@ internal sealed partial class SessionPanel
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        var preview = new ThemeSwatch(system);
+        var preview = new ThemeSwatch(system, Winter);
         var badge = new Border
         {
             Classes = { "selection-mark" },
@@ -58,18 +62,32 @@ internal sealed partial class SessionPanel
         };
         Grid.SetColumn(name, system ? 0 : 1);
         Grid.SetColumn(badge, system ? 1 : 2);
+        var artwork = new Grid { Children = { preview } };
+        var favorite = system ? null : CreateFavoriteButton(button);
+        if (favorite is not null)
+        {
+            artwork.Children.Add(favorite);
+        }
         button.Content = new StackPanel
         {
             Spacing = system ? 9 : 4,
             Orientation = system ? Orientation.Horizontal : Orientation.Vertical,
             HorizontalAlignment = system ? HorizontalAlignment.Center : HorizontalAlignment.Stretch,
-            Children = { preview, caption },
+            Children = { artwork, caption },
         };
         button.Tag = key;
         button.Classes.Add("panel");
         button.Classes.Add("swatch");
-        button.Click += (_, _) => _main.Theme = (string)button.Tag!;
-        _swatches.Add((button, name, preview));
+        button.Click += (_, e) =>
+        {
+            if (ReferenceEquals(e.Source, button) && button.Tag is string theme)
+            {
+                _main.Theme = theme;
+                _galleryDwell.Stop();
+                DisplayGalleryPreview(null);
+            }
+        };
+        _swatches.Add((button, name, preview, favorite));
         ObserveGalleryTile(button);
     }
 
@@ -79,9 +97,13 @@ internal sealed partial class SessionPanel
         {
             return;
         }
+        CancelGalleryPreview();
         _themePage = page;
-        var keys = ThemeKeys.AsSpan(page * ThemesPerPage);
+        var keys = GalleryKeys.AsSpan(page * ThemesPerPage);
         var count = Math.Min(keys.Length, ThemesPerPage);
+        ThemeChoices.RowDefinitions[1].Height = _gallerySection == GallerySection.Favorites && GalleryKeys.Length <= ThemeColumns
+            ? new GridLength(0)
+            : ThemeChoices.RowDefinitions[0].Height;
         while (ThemeChoices.Children.Count > count)
         {
             _swatches[^1].Preview.ClearImage();
@@ -95,7 +117,7 @@ internal sealed partial class SessionPanel
                 ThemeChoices.Children[index].Tag = keys[index];
                 continue;
             }
-            var button = new Button();
+            var button = new ChoiceButton();
             CreateSwatch(keys[index], button);
             Grid.SetRow(button, index / ThemeColumns);
             Grid.SetColumn(button, index % ThemeColumns);
@@ -103,26 +125,46 @@ internal sealed partial class SessionPanel
         }
         ThemePreviousPage.IsEnabled = page > 0;
         ThemeNextPage.IsEnabled = page + 1 < ThemePageCount;
+        UpdateGalleryToolbar();
         TranslateThemeChoices();
         RefreshSwatches();
     }
 
     private void ChangeThemePage(int direction, NavigationMethod navigation)
     {
-        var page = _themePage + direction;
-        // A mouse or Space press commits on release. Keep its original theme until then.
-        if (page < 0 || page >= ThemePageCount || _swatches.Exists(static choice => choice.Button.IsPressed))
+        if (!ThemeGallery.IsVisible)
         {
             return;
         }
-        var focusedTile = FocusManager?.GetFocusedElement() is Control focused ? ThemeChoices.Children.IndexOf(focused) : -1;
+        var page = _themePage + direction;
+        // A mouse or Space press commits on release. Keep its original theme until then.
+        if (page < 0 || page >= ThemePageCount ||
+            _swatches.Exists(static choice => choice.Button.IsPressed || choice.Favorite?.IsPressed == true))
+        {
+            return;
+        }
+        // The favorite button is inside its tile and may disappear on a shorter page.
+        var focusedTile = -1;
+        var favoriteFocused = false;
+        for (var index = 0; index < ThemeChoices.Children.Count; index++)
+        {
+            if (ThemeChoices.Children[index].IsKeyboardFocusWithin)
+            {
+                focusedTile = index;
+                favoriteFocused = !ThemeChoices.Children[index].IsFocused;
+                break;
+            }
+        }
         var previousFocused = ThemePreviousPage.IsFocused;
         var nextFocused = ThemeNextPage.IsFocused;
         PopulateThemePage(page);
         if (focusedTile >= 0)
         {
-            var tile = (Button)ThemeChoices.Children[Math.Min(focusedTile, ThemeChoices.Children.Count - 1)];
-            tile.Focus(navigation);
+            var destination = Math.Min(focusedTile, ThemeChoices.Children.Count - 1);
+            var tile = (Button)ThemeChoices.Children[destination];
+            // The first swatch is the system theme outside the grid.
+            var target = favoriteFocused ? _swatches[destination + 1].Favorite ?? tile : tile;
+            target.Focus(navigation);
             // Rebinding the same button need not raise GotFocus a second time.
             if (navigation == NavigationMethod.Directional && tile.IsFocused)
             {
@@ -137,12 +179,16 @@ internal sealed partial class SessionPanel
         {
             ThemePreviousPage.Focus(navigation);
         }
+        else if (navigation == NavigationMethod.Directional && SystemTheme.IsFocused)
+        {
+            SetKeyboardGalleryTile(SystemTheme);
+        }
         StartTransition(ThemeChoices, FlowDirection == FlowDirection.RightToLeft ? -direction : direction);
     }
 
     private void OnAppearanceKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.KeyModifiers != KeyModifiers.None)
+        if (e.KeyModifiers != KeyModifiers.None || !ThemeGallery.IsVisible)
         {
             return;
         }
@@ -170,7 +216,7 @@ internal sealed partial class SessionPanel
 
     private void RefreshSwatches()
     {
-        if (AppearancePage.IsVisible && _previewBasis is { } basis)
+        if (ThemeGallery.IsEffectivelyVisible && _previewBasis is { } basis)
         {
             foreach (var choice in _swatches)
             {
@@ -194,7 +240,6 @@ internal sealed partial class SessionPanel
         ThemePreviousPage.Click += (_, _) => ChangeThemePage(-1, NavigationMethod.Unspecified);
         ThemeNextPage.Click += (_, _) => ChangeThemePage(1, NavigationMethod.Unspecified);
         AppearancePage.KeyDown += OnAppearanceKeyDown;
-        ThemePager.IsVisible = ThemePageCount > 1;
         MotionLabel.Target = MotionSwitch;
         MotionSwitch.IsCheckedChanged += (_, _) => _main.AnimationsEnabled = MotionSwitch.IsChecked == true;
         _frames.Tick += OnFrame;
@@ -204,7 +249,6 @@ internal sealed partial class SessionPanel
     private void TranslateAppearance()
     {
         AppearanceText.Text = Localization.T("theme.short");
-        AppearanceHeading.Text = Localization.T("theme.title");
         AppearanceDone.Content = Localization.T("theme.done");
         AutomationProperties.SetName(AppearanceButton, AppearanceText.Text);
         MotionText.Text = Localization.T("theme.motion");
@@ -217,6 +261,7 @@ internal sealed partial class SessionPanel
         AutomationProperties.SetName(ThemeNextPage, next);
         ToolTip.SetTip(ThemePreviousPage, previous);
         ToolTip.SetTip(ThemeNextPage, next);
+        TranslatePersonalization();
         TranslateThemeChoices();
     }
 
@@ -239,7 +284,11 @@ internal sealed partial class SessionPanel
         {
             var selected = Equals(choice.Button.Tag, _main.Theme);
             choice.Button.Classes.Set("selected", selected);
-            AutomationProperties.SetItemStatus(choice.Button, selected ? Localization.T("theme.selected") : "");
+            choice.Button.SetSelection(selected);
+            if (choice.Favorite is { } favorite && choice.Button.Tag is string theme)
+            {
+                UpdateFavoriteButton(choice.Button, favorite, choice.Name.Text!, _favoriteThemeKeys.Contains(theme));
+            }
         }
     }
 
@@ -260,9 +309,12 @@ internal sealed partial class SessionPanel
         {
             if (_swatches.Count == 0)
             {
+                InitializePersonalization();
+                RefreshPersonalization();
+                TranslatePersonalization();
                 CreateSwatch("system", SystemTheme);
             }
-            PopulateThemePage(Math.Max(0, Array.IndexOf(ThemeKeys, _main.Theme)) / ThemesPerPage);
+            ShowGallerySection(GallerySection.Themes);
         }
         Surface.Offset = default;
         RefreshState();
@@ -281,23 +333,37 @@ internal sealed partial class SessionPanel
     private void ApplyAppearance()
     {
         var motion = _main.MotionEnabled;
-        if (motion && _appliedTheme != _main.Theme && MotionSwitch.IsChecked == true && IsVisible &&
+        var themeChanged = _appliedTheme != _main.Theme;
+        if (motion && themeChanged && _previewTheme != _main.Theme &&
+            MotionSwitch.IsChecked == true && IsVisible &&
             WindowState != WindowState.Minimized && Bounds.Width > 0 && Bounds.Height > 0)
         {
             CapturePalette();
         }
-        PanelTheme.Apply(this, _main.Theme, motion);
+        // A commit of the previewed theme leaves its palette and scenery in place.
+        if (themeChanged)
+        {
+            _galleryDwell.Stop();
+            _previewTheme = null;
+        }
         _appliedTheme = _main.Theme;
+        PanelTheme.Apply(this, DisplayTheme, motion);
         RefreshPreview();
         MotionSwitch.IsChecked = _main.AnimationsEnabled;
+        RefreshPersonalization();
         UpdateThemeSelection();
+        ApplyIntensity();
         UpdateSky();
         RefreshProgress();
     }
 
-    /// <summary>Capture only on explicit palette changes. The outgoing layer cannot intercept input.</summary>
-    private void CapturePalette()
+    /// <summary>Keep at most one non-interactive outgoing layer, even on rapid selections.</summary>
+    private void CapturePalette(bool preview = false, bool reversing = false)
     {
+        if (OutgoingTheme.IsVisible && !reversing)
+        {
+            return;
+        }
         var scale = Math.Min(2, RenderScaling);
         var size = SceneRoot.Bounds.Size;
         if (size.Width <= 0 || size.Height <= 0)
@@ -308,7 +374,8 @@ internal sealed partial class SessionPanel
         var snapshot = new RenderTargetBitmap(PixelSize.FromSize(size, scale), new Vector(96 * scale, 96 * scale));
         try
         {
-            // On rapid clicks the last frame still includes the previous overlay.
+            // Rapid choices update the live scene under one image. Only a
+            // reversal to the saved theme needs the current blend as its start.
             snapshot.Render(SceneRoot);
         }
         catch (NotSupportedException)
@@ -316,11 +383,25 @@ internal sealed partial class SessionPanel
             snapshot.Dispose();
             return;
         }
-        FinishTransition();
+        if (OutgoingTheme.Source is TransitionImage previous)
+        {
+            // Replace the frame without re-enabling brush animations in between.
+            OutgoingTheme.Source = null;
+            previous.Dispose();
+            _firstFrame = null;
+        }
+        else
+        {
+            FinishTransition();
+        }
+        _paletteDuration = preview ? 180 : 260;
         OutgoingTheme.Width = size.Width;
         OutgoingTheme.Height = size.Height;
         OutgoingTheme.Source = new TransitionImage(snapshot);
         OutgoingTheme.Opacity = 1;
+        // The entire palette already blends. Do not start a second brush
+        // animation for every button and toggle underneath the same fade.
+        Classes.Set("changingPalette", true);
         OutgoingTheme.IsVisible = true;
     }
 
@@ -352,7 +433,7 @@ internal sealed partial class SessionPanel
 
     private void UpdateSky()
     {
-        var festive = _main.Theme == "newyear";
+        var festive = SceneTheme == "newyear";
         Winter.IsVisible = !_compact && festive;
         Winter.IsAwake = _main.TrayVisual.Mark is TrayMark.Unlimited or TrayMark.Timed or TrayMark.Process;
         Sky.IsVisible = !_compact && !festive;
@@ -376,6 +457,10 @@ internal sealed partial class SessionPanel
         }
         if (e.Property == WindowStateProperty || e.Property == IsVisibleProperty)
         {
+            if (!IsVisible || WindowState == WindowState.Minimized)
+            {
+                CancelGalleryPreview();
+            }
             UpdateClock();
         }
     }
@@ -388,20 +473,13 @@ internal sealed partial class SessionPanel
         }
         FinishTransition();
         _entering = target;
-        if (target == FlyoutRoot)
-        {
-            // Open from the arrow. The final window bounds and hit targets are set before showing.
-            target.RenderTransformOrigin = new RelativePoint(
-                Math.Clamp((_anchor.Center.X - Position.X) / (_screenScale * Width), 0, 1),
-                _below ? 0 : 1, RelativeUnit.Relative);
-            _unfold = new ScaleTransform();
-            target.RenderTransform = _unfold;
-        }
-        else
+        // Keep hit targets fixed and the commands fully visible from the first
+        // frame. Only the header needs compositing during the opening fade.
+        if (target != Header)
         {
             _offset = direction == 0
                 ? new Vector(0, target == HeaderText ? 5 : 12)
-                : new Vector(direction * (target == ThemeChoices ? 13 : 26), 0);
+                : new Vector(direction * (IsGalleryTransition ? 13 : 26), 0);
             _slide = new TranslateTransform();
             target.RenderTransform = _slide;
         }
@@ -448,7 +526,7 @@ internal sealed partial class SessionPanel
         {
             _sceneTime.Stop();
         }
-        var animating = InTransition || SessionHeading.RenderTransform is not null || OptionsMoving;
+        var animating = InTransition || SessionHeading.RenderTransform is not null || OptionsMoving || FlyoutHeightAnimating;
         if (!_sceneTime.IsRunning && !animating)
         {
             _frames.Stop();
@@ -463,7 +541,10 @@ internal sealed partial class SessionPanel
         if (_sceneTime.IsRunning)
         {
             var seconds = _sceneTime.Elapsed.TotalSeconds;
-            Air.Animate(seconds);
+            if (Air.IsVisible)
+            {
+                Air.Animate(seconds);
+            }
             if (AppearancePage.IsVisible)
             {
                 AnimateGalleryPreview(seconds);
@@ -495,6 +576,7 @@ internal sealed partial class SessionPanel
                 digits.ScaleY = 1 - (1 - _initialHeightScale) * left * left;
             }
         }
+        AdvanceFlyoutHeight();
         if (!InTransition)
         {
             return;
@@ -502,7 +584,8 @@ internal sealed partial class SessionPanel
 
         // Expensive first layout must not consume the opening animation before the panel can draw.
         _firstFrame ??= Stopwatch.GetTimestamp();
-        var duration = OutgoingTheme.IsVisible ? 340 : _entering == ThemeChoices ? 180 : 280;
+        var duration = OutgoingTheme.IsVisible ? _paletteDuration :
+            _entering == Header ? 140 : IsGalleryTransition ? 180 : 280;
         var elapsed = Stopwatch.GetElapsedTime(_firstFrame.Value).TotalMilliseconds / duration;
         if (elapsed >= 1)
         {
@@ -512,7 +595,9 @@ internal sealed partial class SessionPanel
         }
 
         var remaining = 1 - elapsed;
-        ApplyTransition(remaining * remaining);
+        // Blend the outgoing and incoming colours with zero slope at both
+        // ends. Positional transitions keep their quicker ease-out response.
+        ApplyTransition(remaining * remaining * (OutgoingTheme.IsVisible ? 3 - 2 * remaining : 1));
     }
 
     private void ApplyTransition(double remaining)
@@ -521,17 +606,15 @@ internal sealed partial class SessionPanel
         {
             DrawProgress(target + (start - target) * remaining);
         }
-        if (_entering is not null && _unfold is not null)
+        if (_entering == Header)
         {
-            _unfold.ScaleX = 1 - .08 * remaining;
-            _unfold.ScaleY = 1 - .16 * remaining;
-            _entering.Opacity = 1 - .38 * remaining;
+            Header.Opacity = 1 - .16 * remaining;
         }
         if (_entering is not null && _slide is not null)
         {
             _slide.X = _offset.X * remaining;
             _slide.Y = _offset.Y * remaining;
-            _entering.Opacity = 1 - (_entering == HeaderText || _entering == ThemeChoices ? .28 : .54) * remaining;
+            _entering.Opacity = 1 - (_entering == HeaderText || IsGalleryTransition ? .28 : .54) * remaining;
         }
         if (OutgoingTheme.IsVisible)
         {
@@ -553,10 +636,10 @@ internal sealed partial class SessionPanel
             _entering.RenderTransform = null;
             _entering = null;
             _slide = null;
-            _unfold = null;
         }
         if (OutgoingTheme.Source is TransitionImage bitmap)
         {
+            Classes.Remove("changingPalette");
             OutgoingTheme.IsVisible = false;
             OutgoingTheme.Source = null;
             bitmap.Dispose();
@@ -567,6 +650,7 @@ internal sealed partial class SessionPanel
     {
         _frames.Stop();
         _sceneTime.Stop();
+        StopFlyoutHeight();
         ResetOptions();
         PauseGalleryPreview();
         if (!_main.MotionEnabled)

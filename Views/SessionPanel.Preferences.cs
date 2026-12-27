@@ -52,7 +52,7 @@ internal sealed partial class SessionPanel
         PanelBody.IsVisible = false;
         PreferencesHost.IsVisible = true;
         Surface.Offset = default;
-        RefreshLayout();
+        RefreshState();
         ((PreferencesPage)PreferencesHost.Content).Attach();
         StartTransition(PreferencesHost);
     }
@@ -83,6 +83,10 @@ internal sealed partial class SessionPanel
     {
         if (PreferencesHost.IsVisible && e.Key == Key.Escape)
         {
+            if (PreferencesHost.Content is PreferencesPage { IsLanguagePickerOpen: true })
+            {
+                return true;
+            }
             e.Handled = true;
             if (!_main.StartupBlocked)
             {

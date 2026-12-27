@@ -1,4 +1,5 @@
 <UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:local="using:AmphetamineNet.Views"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="AmphetamineNet.Views.PreferencesPage" x:ClassModifier="internal">
     <UserControl.Styles>
@@ -29,12 +30,30 @@
             <Setter Property="FocusAdorner" Value="{x:Null}"/>
         </Style>
         <Style Selector="Grid.preference-row:focus-within Border.row-fill">
-            <Setter Property="BorderBrush" Value="{DynamicResource PanelMuted}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource PanelInk}"/>
             <Setter Property="BorderThickness" Value="1"/>
+        </Style>
+        <Style Selector="ComboBox.preference-language">
+            <Setter Property="Background" Value="{DynamicResource PanelPaper}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource PanelLine}"/>
+            <Setter Property="Foreground" Value="{DynamicResource PanelInk}"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="MinHeight" Value="34"/>
         </Style>
         <Style Selector="Button.panel.preference-control">
             <Setter Property="MinHeight" Value="34"/>
             <Setter Property="FocusAdorner" Value="{x:Null}"/>
+        </Style>
+        <Style Selector="Button.mode.preference-control">
+            <Setter Property="ContentTemplate">
+                <DataTemplate>
+                    <TextBlock Classes="preference-choice-label" Text="{Binding}" TextWrapping="Wrap" TextAlignment="Center"
+                               AutomationProperties.AccessibilityView="Raw"/>
+                </DataTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.mode.preference-control.current TextBlock.preference-choice-label">
+            <Setter Property="TextDecorations" Value="Underline"/>
         </Style>
         <Style Selector="Button.panel.preference-control:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="BorderThickness" Value="2"/>
@@ -54,9 +73,10 @@
     <StackPanel Spacing="6">
         <Grid x:Name="Navigation" ColumnDefinitions="*,Auto" ColumnSpacing="7">
             <Border Background="{DynamicResource PanelSecondary}" CornerRadius="13" Padding="3">
-                <Grid ColumnDefinitions="*,*" ColumnSpacing="3">
-                    <Button x:Name="SettingsTab" Classes="panel mode preference-control"/>
-                    <Button x:Name="StatusTab" Grid.Column="1" Classes="panel mode preference-control"/>
+                <Grid ColumnDefinitions="*,1.22*,1.15*" ColumnSpacing="3">
+                    <local:ChoiceButton x:Name="SettingsTab" Classes="panel mode preference-control"/>
+                    <local:ChoiceButton x:Name="ControlsTab" Grid.Column="1" Classes="panel mode preference-control"/>
+                    <local:ChoiceButton x:Name="StatusTab" Grid.Column="2" Classes="panel mode preference-control"/>
                 </Grid>
             </Border>
             <Button x:Name="Back" Grid.Column="1" Classes="panel preference-control"/>
@@ -85,6 +105,40 @@
                 </StackPanel>
             </Border>
             <Border Classes="preference-card">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="7" MinHeight="44">
+                    <TextBlock x:Name="LanguageTitle" Margin="4,0" Classes="preference-heading" VerticalAlignment="Center"/>
+                    <ComboBox x:Name="LanguagePicker" Grid.Column="1" Margin="0,0,4,0" MinWidth="130" MaxWidth="182"
+                              Classes="preference-language" VerticalAlignment="Center"
+                              AutomationProperties.LabeledBy="{Binding ElementName=LanguageTitle}"/>
+                </Grid>
+            </Border>
+            <Border Classes="preference-card">
+                <Grid x:Name="McpRow" ColumnDefinitions="*,Auto" Classes="option preference-row">
+                    <Border Grid.ColumnSpan="2" Classes="row-fill"/>
+                    <StackPanel Margin="4,3,7,3" VerticalAlignment="Center">
+                        <TextBlock x:Name="McpTitle" Classes="preference-heading"/>
+                        <TextBlock x:Name="McpHint" Classes="hint"/>
+                    </StackPanel>
+                    <ToggleSwitch x:Name="McpSwitch" Grid.Column="1" Classes="preference-toggle" OnContent="" OffContent=""/>
+                </Grid>
+            </Border>
+        </StackPanel>
+        <StackPanel x:Name="ControlsBody" IsVisible="False" Spacing="6">
+            <Border Classes="preference-card">
+                <StackPanel Spacing="4">
+                    <TextBlock x:Name="QuickTitle" Margin="4,0" Classes="preference-heading"/>
+                    <Border x:Name="QuickOptions" Background="{DynamicResource PanelPaper}" CornerRadius="10" Padding="3">
+                        <Grid ColumnDefinitions="*,1.25*,*" ColumnSpacing="3">
+                            <local:ChoiceButton x:Name="Menu" Classes="panel mode preference-control"/>
+                            <local:ChoiceButton x:Name="Toggle" Grid.Column="1" Classes="panel mode preference-control"/>
+                            <local:ChoiceButton x:Name="Extend" Grid.Column="2" Classes="panel mode preference-control"/>
+                        </Grid>
+                    </Border>
+                    <TextBlock x:Name="QuickHint" Classes="hint" Margin="4,0"/>
+                    <TextBlock x:Name="QuickActionHint" Classes="hint" Margin="4,0"/>
+                </StackPanel>
+            </Border>
+            <Border Classes="preference-card">
                 <StackPanel Spacing="4">
                     <Grid x:Name="KeysRow" ColumnDefinitions="*,Auto" Classes="option preference-row">
                         <Border Grid.ColumnSpan="2" Classes="row-fill"/>
@@ -102,33 +156,21 @@
                         <TextBlock x:Name="KeysHint" Margin="4,0" Classes="preference-label" VerticalAlignment="Center"/>
                         <Button x:Name="Configure" Grid.Column="1" Classes="panel quiet preference-control" IsVisible="False"/>
                     </Grid>
+                    <TextBlock x:Name="ShortcutActionsHint" Margin="4,0" Classes="hint"/>
                     <Border x:Name="ShortcutProblem" Classes="preference-alert error" IsVisible="False">
                         <TextBlock x:Name="ShortcutProblemText" Classes="hint error" FontWeight="Medium"
                                    AutomationProperties.LiveSetting="Polite"/>
                     </Border>
                 </StackPanel>
             </Border>
-            <Border x:Name="QuickOptions" Classes="preference-card">
-                <StackPanel Spacing="4">
-                    <TextBlock x:Name="QuickTitle" Margin="4,0" Classes="preference-heading"/>
-                    <Border Background="{DynamicResource PanelPaper}" CornerRadius="10" Padding="3">
-                        <Grid ColumnDefinitions="*,1.25*,*" ColumnSpacing="3">
-                            <Button x:Name="Menu" Classes="panel mode preference-control"/>
-                            <Button x:Name="Toggle" Grid.Column="1" Classes="panel mode preference-control"/>
-                            <Button x:Name="Extend" Grid.Column="2" Classes="panel mode preference-control"/>
-                        </Grid>
-                    </Border>
-                    <TextBlock x:Name="QuickHint" Classes="hint" Margin="4,0"/>
-                </StackPanel>
-            </Border>
-            <Border Classes="preference-card">
-                <Grid x:Name="McpRow" ColumnDefinitions="*,Auto" Classes="option preference-row">
+            <Border x:Name="HapticsOptions" Classes="preference-card" IsVisible="False">
+                <Grid x:Name="HapticsRow" ColumnDefinitions="*,Auto" Classes="option preference-row">
                     <Border Grid.ColumnSpan="2" Classes="row-fill"/>
                     <StackPanel Margin="4,3,7,3" VerticalAlignment="Center">
-                        <TextBlock x:Name="McpTitle" Classes="preference-heading"/>
-                        <TextBlock x:Name="McpHint" Classes="hint"/>
+                        <TextBlock x:Name="HapticsTitle" Classes="preference-heading"/>
+                        <TextBlock x:Name="HapticsHint" Classes="hint"/>
                     </StackPanel>
-                    <ToggleSwitch x:Name="McpSwitch" Grid.Column="1" Classes="preference-toggle" OnContent="" OffContent=""/>
+                    <ToggleSwitch x:Name="HapticsSwitch" Grid.Column="1" Classes="preference-toggle" OnContent="" OffContent=""/>
                 </Grid>
             </Border>
         </StackPanel>

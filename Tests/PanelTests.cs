@@ -155,6 +155,31 @@ public sealed class PanelTests
     });
 
     [Fact]
+    public Task RapidPaletteChangesDoNotRecaptureThePanelOrRestartTheFade() => OnPanelAsync(async (main, panel, _) =>
+    {
+        panel.SetRenderScaling(2);
+        main.AnimationsEnabled = false;
+        main.Theme = "dark";
+        main.AnimationsEnabled = true;
+        panel.ShowAppearance(true);
+        Dispatcher.UIThread.RunJobs();
+        main.Theme = "sunset";
+        var overlay = panel.OutgoingTheme;
+        var first = overlay.Source;
+        Assert.NotNull(first);
+        await WaitForFrameAsync(() => overlay.IsVisible && overlay.Opacity < 1);
+        var opacity = overlay.Opacity;
+        main.Theme = "forest";
+        main.Theme = "newyear";
+        Assert.Same(first, overlay.Source);
+        Assert.Equal(opacity, overlay.Opacity);
+        Assert.Equal(PanelTheme.NewYear, panel.RequestedThemeVariant);
+        await WaitForFrameAsync(() => !overlay.IsVisible);
+        Assert.Null(overlay.Source);
+        Assert.True(panel.Winter.IsEffectivelyVisible);
+    });
+
+    [Fact]
     public Task PaletteCrossfadeSamplesTheEntireRetinaFrame() => OnPanelAsync(async (main, panel, _) =>
     {
         panel.SetRenderScaling(2);
@@ -577,6 +602,18 @@ public sealed class PanelTests
                 Assert.Equal(Localization.T("custom.invalid"), AutomationProperties.GetHelpText(input));
                 Assert.Equal(Assert.IsAssignableFrom<ISolidColorBrush>(panel.Background).Color,
                     Assert.IsAssignableFrom<ISolidColorBrush>(dialog.Background).Color);
+                // A horizontal stack can measure its content beyond the button:
+                // the text fits its own bounds while the arrow is clipped.
+                foreach (var child in new Control[] { panel.MoreText, panel.Chevron })
+                {
+                    // RTL text and the expanded chevron have a reversed local X axis.
+                    foreach (var edge in new[] { 0, child.Bounds.Width })
+                    {
+                        var x = child.TranslatePoint(new Point(edge, 0), panel.More)!.Value.X;
+                        Assert.True(x >= -1 && x <= panel.More.Bounds.Width + 1,
+                            $"{language.Code}: {child.Name} edge {x} outside {panel.More.Bounds.Width}");
+                    }
+                }
                 AssertVisibleTextFits(panel, language.Code);
                 AssertVisibleTextFits(dialog, language.Code);
             }

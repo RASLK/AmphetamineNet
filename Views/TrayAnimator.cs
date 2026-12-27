@@ -27,6 +27,9 @@ internal sealed class TrayAnimator : IDisposable
     private double? _updatingSince;
     private PoseTransition? _lid;
     private PoseTransition? _light;
+    private PoseTransition? _mains;
+    private PoseTransition? _mark;
+    private TrayMark _fromMark;
     private bool _inside;
     private bool _disposed;
 
@@ -73,11 +76,15 @@ internal sealed class TrayAnimator : IDisposable
             next = next with { Scene = 0, Compact = _main.TrayTimer.Length != 0 };
         }
         var previous = _confirmed ?? _still;
-        var updating = _confirmed.HasValue && _main.Session.Phase == SessionPhase.Updating && !_main.Session.Cancelling;
+        // Release and reapply both pass through Pending.
+        // Keep the last confirmed geometry until a result or the feedback deadline.
+        var updating = _confirmed.HasValue && next.Visual.Mark == TrayMark.Pending && !_main.Session.Cancelling;
         var stateChanged = _native ? !updating && next.Visual.Mark != previous.Visual.Mark : next.Visual != _still.Visual;
         if (stateChanged || next.Theme != _still.Theme)
         {
-            _phaseStart = now;
+            // Preserve the weather's position across changing loop speeds.
+            _phaseStart = _native && Current is { Scene: >= 0 } last && next.Theme == last.Theme
+                ? now - last.Scene * next.LoopDuration / TrayFrame.SceneFrames : now;
             _extension = null;
         }
         else if (next.Visual.Mark == TrayMark.Timed && next.Level > previous.Level && Current is { } current)
@@ -91,26 +98,64 @@ internal sealed class TrayAnimator : IDisposable
         }
         else
         {
-            if (_native && next.Running && _confirmed.HasValue && !stateChanged && _main.MotionEnabled)
+            var stable = next.Running || next.Visual.Mark is TrayMark.Idle or TrayMark.Paused;
+            if (_native && stable && _confirmed.HasValue && _main.MotionEnabled && Current is { } visible)
             {
-                if (previous.Visual.Lid != next.Visual.Lid)
-                {
-                    _lid = PoseTransition.Start(Current?.LidPose ?? -1, next.Visual.Lid, now, .44);
-                }
-                if (previous.Visual.Display != next.Visual.Display)
-                {
-                    _light = PoseTransition.Start(Current?.LightPose ?? -1, next.Visual.Display, now, .26);
-                }
+                Retarget(previous, next, visible, now);
             }
             else
             {
-                _lid = _light = null;
+                _lid = _light = _mains = _mark = null;
             }
-            _confirmed = _native && next.Running ? next : null;
+            _confirmed = _native && stable ? next : null;
             _updatingSince = null;
         }
         _still = next;
         Paint();
+    }
+
+    private void Retarget(TrayFrame previous, TrayFrame next, TrayFrame visible, double now)
+    {
+        var from = previous.Visual;
+        var to = next.Visual;
+        var fadeOpenScreen = to.Mark == TrayMark.Idle && !from.Lid && from.Display &&
+            visible is { Blend: null, LidPose: -1 };
+        var dimming = from.Display && !to.Display;
+        var resting = to.Mark is TrayMark.Paused or TrayMark.Idle;
+
+        // Both requests arrive together on start/resume. Light the outside of
+        // the settled lid. On battery, dim the cover before opening it again.
+        if (from.Lid != to.Lid)
+        {
+            var lit = visible.LightPose < 0 ? 1 : visible.LightPose / (double)TrayFrame.PoseSteps;
+            var start = now + (resting && dimming ? .22 * lit : 0);
+            _lid = PoseTransition.Start(visible.LidPose, to.Lid, start, .44);
+        }
+        // A second click may cancel the turn or re-enable the light mid-turn.
+        var waitingForLid = _light is { } light && light.Since > now;
+        if (from.Display != to.Display || waitingForLid && from.Lid != to.Lid)
+        {
+            var start = to.Lid && to.Display && _lid is { } turn ? Math.Max(now, turn.Since + turn.Duration) : now;
+            // The flat, open display fades into Idle with the whole button.
+            // Never fade a closing lid this way: it leaves two silhouettes.
+            _light = fadeOpenScreen ? null
+                : PoseTransition.Start(visible.LightPose, to.Display, start, .26);
+        }
+        if (previous.Mains != next.Mains)
+        {
+            _mains = fadeOpenScreen ? null : PoseTransition.Start(visible.MainsPose, next.Mains, now, .32);
+        }
+        if (from.Mark != to.Mark)
+        {
+            var step = visible.Blend is { } blend && blend.From == to.Mark
+                ? TrayFrame.PoseSteps - blend.Step : 0;
+            // For a third command before the midpoint, fade out the dominant
+            // glyph instead of flashing a barely visible intermediate command.
+            _fromMark = visible.Blend is { Step: < TrayFrame.PoseSteps / 2 } early && early.From != to.Mark
+                ? early.From : visible.Visual.Mark;
+            var duration = from.Mark == TrayMark.Paused || to.Mark == TrayMark.Paused ? .52 : .38;
+            _mark = fadeOpenScreen ? null : PoseTransition.Start(step, true, now, duration);
+        }
     }
 
     internal void SetHovered(bool inside)
@@ -142,7 +187,7 @@ internal sealed class TrayAnimator : IDisposable
         var pendingDelay = 0d;
         if (_updatingSince is { } start && _confirmed is { } active)
         {
-            // Preserve the active image for quick confirmations while retaining feedback for a slow request.
+            // Preserve the last image for quick confirmations while retaining feedback for a slow request.
             pendingDelay = .10 - (now - start);
             var deferPending = pendingDelay > 0;
             basis = basis with { Visual = deferPending ? active.Visual : active.Visual with { Mark = TrayMark.Pending },
@@ -155,11 +200,20 @@ internal sealed class TrayAnimator : IDisposable
         var frame = motion ? basis.Animate(phase, _hover) : basis;
         if (motion)
         {
-            frame = frame with { LidPose = ReadPose(ref _lid, now), LightPose = ReadPose(ref _light, now) };
+            var step = ReadPose(ref _mark, now);
+            frame = frame with
+            {
+                LidPose = ReadPose(ref _lid, now),
+                LightPose = ReadPose(ref _light, now),
+                MainsPose = ReadPose(ref _mains, now),
+                Blend = step >= 0 && frame.Visual.Mark != TrayMark.Pending ? new TrayBlend(_fromMark, step) : null,
+                Scene = _native && basis.Visual.Mark == TrayMark.Paused
+                    ? Current?.Scene ?? 0 : frame.Scene,
+            };
         }
         else
         {
-            _lid = _light = null;
+            _lid = _light = _mains = _mark = null;
         }
         if (_extension is { } fill)
         {
@@ -175,15 +229,29 @@ internal sealed class TrayAnimator : IDisposable
         }
         var waitingForPending = pendingDelay > 0;
         var transitioning = _hover != (_inside ? 1 : 0) || _lid.HasValue || _light.HasValue ||
-            _extension.HasValue || waitingForPending;
+            _mains.HasValue || _mark.HasValue || _extension.HasValue || waitingForPending;
         // The visible panel shares these frames. Keep full motion there, on hover,
         // and while providing feedback for a change to the session.
         IsSavingPower = motion && basis.Pulses && basis.Visual.Mark != TrayMark.Pending &&
             !transitioning && !_inside && FrameChanged is null && _power.IsOnBattery(now);
         if (waitingForPending || (motion && (basis.Pulses || transitioning)))
         {
-            var interval = motion ? NextTick(basis, phase, transitioning, _lid.HasValue, IsSavingPower)
+            var interval = motion ? NextTick(basis, phase, transitioning, _lid.HasValue || _mark.HasValue, IsSavingPower)
                 : TimeSpan.FromSeconds(Math.Max(.001, pendingDelay));
+            if (IsSavingPower && frame is { Scene: < 0, Visual.Mark: TrayMark.Idle, Glow: 0 })
+            {
+                var loopPhase = phase % TrayFrame.Period;
+                if (loopPhase >= TrayFrame.Breath / 2 && loopPhase < TrayFrame.Breath)
+                {
+                    // The descending glow has already rounded to zero. Skip the duplicate dark sample
+                    // when the power reading will stay valid through the next loop boundary.
+                    var quiet = QuietInterval(loopPhase);
+                    if (_power.IsCachedThrough(now + quiet.TotalSeconds))
+                    {
+                        interval = quiet;
+                    }
+                }
+            }
             if (_timer.Interval != interval)
             {
                 _timer.Interval = interval;
@@ -219,7 +287,7 @@ internal sealed class TrayAnimator : IDisposable
 
     internal static TimeSpan NextTick(TrayFrame basis, double seconds, bool transitioning, bool lidTurning, bool battery)
     {
-        // Only a turning lid needs the extra samples around the edge-on pose.
+        // Sample the hinge and session glyph closely during short state changes.
         if (lidTurning)
         {
             return TimeSpan.FromMilliseconds(16);
@@ -232,19 +300,25 @@ internal sealed class TrayAnimator : IDisposable
         var savePower = battery && !pending;
         if (basis.Scene >= 0)
         {
-            return TimeSpan.FromSeconds(basis.LoopDuration / TrayFrame.SceneFrames * (savePower ? 2 : 1));
+            // Stay on the animation clock after a delayed render. A missed pose is
+            // skipped, never queued for catch-up. Wait at least half a frame.
+            var interval = basis.LoopDuration / TrayFrame.SceneFrames * (savePower ? 2 : 1);
+            var drift = seconds - Math.Round(seconds / interval) * interval;
+            return TimeSpan.FromSeconds(interval - drift);
         }
         var phase = seconds % TrayFrame.Period;
         if (!pending && phase >= TrayFrame.Breath)
         {
             // Sleep through the quiet part of the loop. State changes and pointer events wake us directly.
-            // Wake inside the first (still dark) frame. Rounding down to the loop boundary
-            // can otherwise cause repeated sub-millisecond dispatches.
-            return TimeSpan.FromSeconds(TrayFrame.Period - phase + .05);
+            return QuietInterval(phase);
         }
         // Portable hosts re-encode or publish each frame.
         return TimeSpan.FromMilliseconds(savePower ? 750 : 500);
     }
+
+    // Wake inside the first (still dark) frame. Rounding down to the loop boundary
+    // can otherwise cause repeated sub-millisecond dispatches.
+    private static TimeSpan QuietInterval(double phase) => TimeSpan.FromSeconds(TrayFrame.Period - phase + .05);
 
     public void Dispose()
     {

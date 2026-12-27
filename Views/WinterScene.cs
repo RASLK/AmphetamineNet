@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
+using Avalonia.Media.Imaging;
 using Avalonia.Rendering.SceneGraph;
 
 namespace AmphetamineNet.Views;
@@ -59,6 +60,7 @@ internal sealed class WinterScene : Panel
         (113, StreamGeometry.Parse("M102,112 Q111,105 117,106 Q127,113 136,113 Q147,114 152,110 L160,115 Q152,119 143,120 Q132,121 125,117 Q118,110 110,114 Z M105,120 Q112,119 117,119 L121,122 Q115,125 105,123 Z")),
     ];
 
+    private readonly Planes _planes;
     private readonly Layer _snowBehind;
     private readonly Layer _village;
     private readonly Layer _snowInFront;
@@ -69,13 +71,23 @@ internal sealed class WinterScene : Panel
 
     // The village has hundreds of vector paths. Keep them on a separate visual
     // so the UI thread only records the changing layers on a weather tick.
-    public WinterScene()
+    public WinterScene() : this(new Planes())
     {
+        DetachedFromVisualTree += (_, _) => _planes.Dispose();
+    }
+
+    // The full-size illustration owns the two fixed planes. Gallery slots
+    // borrow them, even as the winter card changes position between pages.
+    internal WinterScene CreatePreview() => new(_planes) { Width = SceneWidth, Height = SceneHeight };
+
+    private WinterScene(Planes planes)
+    {
+        _planes = planes;
         ClipToBounds = true;
         _snowBehind = new Layer(DrawBackgroundSnow);
         _village = new Layer(DrawVillage);
         _snowInFront = new Layer(DrawForegroundSnow);
-        Children.Add(new Layer(DrawSky));
+        Children.Add(new Layer(_planes.DrawSky));
         Children.Add(_snowBehind);
         Children.Add(_village);
         Children.Add(_snowInFront);
@@ -150,10 +162,38 @@ internal sealed class WinterScene : Panel
         }
     }
 
-    private static void DrawSky(DrawingContext context)
+    // Keep the two fixed planes on opposite sides of the falling snow. A
+    // DrawingGroup would replay every vector path for each moving flake.
+    private sealed class Planes : IDisposable
     {
-        Sky.Draw(context);
-        Horizon.Draw(context);
+        private RenderTargetBitmap? _sky;
+        private RenderTargetBitmap? _village;
+
+        internal void DrawSky(DrawingContext context) => DrawPlane(context, ref _sky, Sky, Horizon);
+        internal void DrawVillage(DrawingContext context) => DrawPlane(context, ref _village, Village);
+
+        public void Dispose()
+        {
+            _sky?.Dispose();
+            _village?.Dispose();
+            _sky = _village = null;
+        }
+    }
+
+    private static void DrawPlane(DrawingContext context, ref RenderTargetBitmap? image,
+        DrawingGroup first, DrawingGroup? second = null)
+    {
+        // Source rectangles are in pixels in Avalonia 12.1. Use the same
+        // Retina artwork at both menu sizes, including the small swatch.
+        var bounds = new Rect(0, 0, SceneWidth, SceneHeight);
+        if (image is null)
+        {
+            image = new RenderTargetBitmap(PixelSize.FromSize(bounds.Size, 2), new Vector(192, 192));
+            using var paint = image.CreateDrawingContext();
+            first.Draw(paint);
+            second?.Draw(paint);
+        }
+        context.DrawImage(image, new Rect(0, 0, image.PixelSize.Width, image.PixelSize.Height), bounds);
     }
 
     private void DrawBackgroundSnow(DrawingContext context)
@@ -164,7 +204,7 @@ internal sealed class WinterScene : Panel
 
     private void DrawVillage(DrawingContext context)
     {
-        Village.Draw(context);
+        _planes.DrawVillage(context);
         if (Depth > 0)
         {
             DrawAccumulation(context, Depth);

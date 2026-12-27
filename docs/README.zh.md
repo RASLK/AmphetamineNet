@@ -94,7 +94,7 @@ dotnet run -c Release
 
 ### 本地自包含构建
 
-项目的默认版本为 `1.2.0`。在 Mac 上构建时，`AmphetamineNet.csproj` 会根据指定的 macOS RID 编译原生库。
+项目的默认版本为 `1.3.0`。在 Mac 上构建时，`AmphetamineNet.csproj` 会根据指定的 macOS RID 编译原生库。
 
 ```bash
 dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 --self-contained true -o publish/osx-arm64
@@ -108,7 +108,7 @@ dotnet publish AmphetamineNet.csproj -c Release -r linux-x64 --self-contained tr
 ### 本地构建 DMG
 
 ```bash
-version=1.2.0
+version=1.3.0
 
 dotnet publish AmphetamineNet.csproj -c Release -r osx-arm64 -o publish/osx-arm64 --self-contained true \
   -p:Version="$version" -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
@@ -130,7 +130,7 @@ packaging/macos/create-app-dmg.sh \
 
 每个版本只选择一种发布方式。手动指定版本时，先核对 GitHub 上的标签，再仅推送所需标签。自动递增补丁版本号需要单独向 `release` 分支推送。
 
-每个包都有对应的 `.sha256sum` 文件。例如，`1.2.0` 版本的归档文件名为 `AmphetamineNet-1.2.0-win-x64.zip` 和 `AmphetamineNet-1.2.0-linux-x64.tar.gz`。归档文件内包含一个自包含的应用文件夹。解压后，从该文件夹运行 Windows 上的 `AmphetamineNet.exe` 或 Linux 上的 `./AmphetamineNet`。
+每个包都有对应的 `.sha256sum` 文件。例如，`1.3.0` 版本的归档文件名为 `AmphetamineNet-1.3.0-win-x64.zip` 和 `AmphetamineNet-1.3.0-linux-x64.tar.gz`。归档文件内包含一个自包含的应用文件夹。解压后，从该文件夹运行 Windows 上的 `AmphetamineNet.exe` 或 Linux 上的 `./AmphetamineNet`。
 
 **macOS 提示：** DMG 未经签名（没有 Apple Developer ID）。首次启动时，请右键点击应用 →
 选择**打开**，以绕过 Gatekeeper 关于未知开发者的警告。

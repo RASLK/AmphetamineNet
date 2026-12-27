@@ -399,7 +399,7 @@
         </ResourceDictionary>
     </Styles.Resources>
 
-    <Style Selector="Window.motion Button.panel /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="Window.motion:not(.changingPalette) Button.panel /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Transitions">
             <Transitions>
                 <BrushTransition Property="Background" Duration="0:0:0.14" Easing="CubicEaseOut" />
@@ -417,7 +417,7 @@
     <Style Selector="Window.still Button">
         <Setter Property="Transitions" Value="{x:Null}" />
     </Style>
-    <Style Selector="Window.motion ToggleSwitch /template/ Border#SwitchKnobBounds">
+    <Style Selector="Window.motion:not(.changingPalette) ToggleSwitch /template/ Border#SwitchKnobBounds">
         <Setter Property="Transitions">
             <Transitions>
                 <BrushTransition Property="Background" Duration="0:0:0.16" Easing="CubicEaseOut" />

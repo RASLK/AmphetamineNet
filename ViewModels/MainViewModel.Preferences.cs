@@ -100,17 +100,22 @@ public sealed partial class MainViewModel
     /// <summary>Re-use the primary commands and their cancellation and deadline rules.</summary>
     internal bool RunShortcut(bool extend)
     {
-        if (_session.IsClosing || IsBusy || NeedsRecovery || (extend ? !CanExtend : !HasSession && !CanStart))
-        {
-            return false;
-        }
         if (extend)
         {
+            if (IsBusy || !CanExtend)
+            {
+                return false;
+            }
             ExtendSessionCommand.Execute(null);
         }
         else
         {
-            ToggleSessionCommand.Execute(null);
+            var command = ToggleSessionCommand;
+            if ((!CanStop && !CanStart) || !command.CanExecute(null))
+            {
+                return false;
+            }
+            command.Execute(null);
         }
         return true;
     }

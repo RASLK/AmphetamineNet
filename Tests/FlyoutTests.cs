@@ -1,3 +1,4 @@
+using AmphetamineNet.Native;
 using AmphetamineNet.Services;
 using AmphetamineNet.ViewModels;
 using AmphetamineNet.Views;
@@ -15,6 +16,16 @@ namespace AmphetamineNet.Tests;
 public sealed class FlyoutTests
 {
     [Fact]
+    public void QueuedClickUsesTheFirstRealPositionWithoutMovingToAnotherDisplay()
+    {
+        var clicked = new PixelRect(-974, 0, 80, 24);
+        Assert.Equal(clicked, MacStatusItem.ResolveClickAnchor(clicked,
+            () => throw new InvalidOperationException("The original screen must win.")));
+        Assert.Equal(clicked, MacStatusItem.ResolveClickAnchor(default, () => clicked));
+        Assert.Equal(default(PixelRect), MacStatusItem.ResolveClickAnchor(default, () => null));
+    }
+
+    [Fact]
     public Task EarlyClickWaitsForRealCoordinatesOnceAndPendingClicksCanBeCancelled() =>
         PanelTestSession.RunAsync(async () =>
         {
@@ -29,6 +40,52 @@ public sealed class FlyoutTests
             Assert.Equal(3, calls);
             Assert.Equal(anchor, Assert.Single(opened));
         });
+
+    [Fact]
+    public Task MissingButtonStopsPollingAfterThreeAttempts() =>
+        PanelTestSession.RunAsync(async () =>
+        {
+            var attempts = 0;
+            var completions = new List<PixelRect?>();
+            using var waiting = App.AwaitTrayButton(() => { attempts++; return null; }, completions.Add);
+            await WaitFor(() => completions.Count != 0);
+            Assert.Null(Assert.Single(completions));
+            Assert.Equal(3, attempts);
+        });
+
+    [Fact]
+    public Task MissingCoordinatesKeepTheFlyoutOnTheMenuEdgeWithoutAFakePointer() =>
+        WithPanel((_, panel, _) =>
+        {
+            panel.DismissFlyout();
+            App.ResumeTrayClick(panel, null, anchor => panel.AttachToTray(anchor, menuBarTimer: true));
+            Dispatcher.UIThread.RunJobs();
+            var work = panel.Screens.Primary!.WorkingArea;
+            Assert.True(panel.IsFlyout && panel.IsVisible);
+            Assert.False(panel.ShowInTaskbar);
+            Assert.Equal(WindowDecorations.None, panel.WindowDecorations);
+            Assert.Equal(work.Y, panel.Position.Y);
+            Assert.Equal(work.Right, panel.Position.X + (int)Math.Round(panel.ClientSize.Width));
+            Assert.False(panel.AnchorTip.IsVisible);
+            panel.DismissFlyout();
+            panel.AttachToTray(new PixelRect(450, 0, 22, 24), menuBarTimer: true);
+            Assert.True(panel.AnchorTip.IsVisible);
+            return Task.CompletedTask;
+        }, reuseFlyout: true);
+
+    [Fact]
+    public Task LateTrayPositionExpandsThePinnedPanelOnlyOnce() => WithPanel(async (vm, panel, _) =>
+    {
+        await vm.StartWithDurationCommand.ExecuteAsync(15);
+        panel.SetCompact(true);
+        Assert.True(panel.IsPinned);
+        var bounds = new PixelRect(450, 0, 22, 24);
+        using var waiting = App.AwaitTrayButton(() => bounds, position =>
+            App.ResumeTrayClick(panel, position, anchor => panel.AttachToTray(anchor, menuBarTimer: true)));
+        await WaitFor(() => !panel.IsPinned);
+        Assert.True(panel.IsVisible && panel.AnchorTip.IsVisible);
+        App.ResumeTrayClick(panel, null, _ => Assert.Fail("Do not move another open panel."));
+    }, reuseFlyout: true);
 
     [Theory]
     [InlineData(750, 0, 0, 550, 32)]
@@ -77,6 +134,103 @@ public sealed class FlyoutTests
             }
             return Task.CompletedTask;
         }, attachToTray: false);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task FlyoutUsesOneActivationPerMacShowAndHonorsOptOut(bool activate) =>
+        PanelTestSession.RunAsync(async () =>
+        {
+            using var test = new AgentSessionsTests.Fixture();
+            var panel = new SessionPanel(test.Main, () => { }, () => { })
+            {
+                ReuseFlyout = true,
+                ShowActivated = activate,
+            };
+            try
+            {
+                var activations = 0;
+                panel.Activated += (_, _) => activations++;
+                panel.PrepareFlyout();
+                for (var attempt = 0; attempt < 2; attempt++)
+                {
+                    panel.AttachToTray(new PixelRect(450, 0, 80, 24), true);
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.True(panel.IsVisible);
+                    if (OperatingSystem.IsMacOS() || !activate)
+                    {
+                        Assert.Equal(activate ? attempt + 1 : 0, activations);
+                    }
+                    else
+                    {
+                        Assert.True(panel.IsActive);
+                    }
+                    panel.DismissFlyout();
+                }
+            }
+            finally
+            {
+                panel.Close();
+                await test.Main.CloseAsync();
+            }
+        });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task FirstVisibleFrameUsesTheCurrentSessionSize(bool timed) => PanelTestSession.RunAsync(async () =>
+    {
+        using var test = new AgentSessionsTests.Fixture();
+        var panel = new SessionPanel(test.Main, () => { }, () => { }) { ShowActivated = false };
+        try
+        {
+            test.Main.AnimationsEnabled = true;
+            panel.SetRenderScaling(2);
+            panel.PrepareFlyout();
+            if (timed)
+            {
+                await test.Main.StartWithDurationCommand.ExecuteAsync(30);
+            }
+            Size? first = null;
+            panel.Opened += (_, _) => first = panel.FlyoutRoot.Bounds.Size;
+            panel.AttachToTray(new PixelRect(450, 0, 80, 24), true);
+            using var frame = panel.CaptureRenderedFrame();
+            Assert.NotNull(frame);
+            Assert.Equal(first, panel.FlyoutRoot.Bounds.Size);
+            var position = panel.Position;
+            await WaitFor(() => panel.Header.Opacity == 1);
+            using var last = panel.CaptureRenderedFrame();
+            Assert.Equal(first, panel.FlyoutRoot.Bounds.Size);
+            Assert.Equal(frame.PixelSize, last!.PixelSize);
+            Assert.Equal(position, panel.Position);
+        }
+        finally
+        {
+            panel.Close();
+            await test.Main.CloseAsync();
+        }
+    });
+
+    [Fact]
+    public Task ReattachingAnAlreadyVisibleMiniPanelRetainsKeyboardControl() =>
+        WithPanel(async (vm, panel, _) =>
+        {
+            await vm.StartWithDurationCommand.ExecuteAsync(30);
+            panel.SetCompact(true);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(panel.IsPinned);
+            var end = vm.Session.EndsAt;
+            var activations = 0;
+            panel.Activated += (_, _) => activations++;
+            panel.AttachToTray(new PixelRect(450, 0, 80, 24), true);
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(panel.IsPinned);
+            Assert.Equal(1, activations);
+            Assert.True(panel.IsActive);
+            Escape(panel);
+            Assert.False(panel.IsVisible);
+            Assert.Equal(end, vm.Session.EndsAt);
+        }, reuseFlyout: true);
 
     [Fact]
     public Task PreparedFlyoutStaysHiddenAndReopensWithCurrentSettingsAndNoOldSelection() =>
@@ -448,18 +602,25 @@ public sealed class FlyoutTests
         // A slow host may finish the transition inside a synchronous input dispatch.
         // Observe its first painted values instead of sampling after the dispatcher drains.
         var root = Find<Grid>(panel, "FlyoutRoot");
-        double? openingScale = null;
-        root.PropertyChanged += (_, change) =>
+        var frames = new List<(Size Size, double Opacity, bool Transformed)>();
+        panel.Header.PropertyChanged += (_, change) =>
         {
-            if (change.Property == Visual.OpacityProperty && root.RenderTransform is ScaleTransform scale)
+            if (change.Property == Visual.OpacityProperty)
             {
-                openingScale ??= scale.ScaleY;
+                Assert.Equal(1, root.Opacity);
+                frames.Add((root.Bounds.Size, panel.Header.Opacity, root.RenderTransform is not null));
             }
         };
         panel.AttachToTray(anchor, true);
-        Assert.True(openingScale is < .9);
-        await WaitFor(() => root.RenderTransform is null);
-        Assert.Equal(1, root.Opacity);
+        await WaitFor(() => panel.Header.Opacity == 1);
+        Assert.NotEmpty(frames);
+        Assert.InRange(frames[0].Opacity, .7, .99);
+        Assert.Equal(1, frames[^1].Opacity);
+        Assert.All(frames, frame =>
+        {
+            Assert.False(frame.Transformed);
+            Assert.Equal(root.Bounds.Size, frame.Size);
+        });
         var icon = Find<Image>(panel, "TrayPreview");
         var original = icon.Source;
         Assert.NotNull(original);
@@ -520,7 +681,7 @@ public sealed class FlyoutTests
             Tap(panel, "Start15");
             await WaitFor(() => vm.IsSessionActive && vm.SelectedDurationMinutes == 15);
             Assert.Equal("15:00", vm.TrayTimer);
-            Assert.Equal(2, provider.Count);
+            Assert.Equal(1, provider.Count);
             Tap(panel, "AppearanceButton");
             var timer = Find<ToggleSwitch>(panel, "TrayTimerSwitch");
             Assert.True(timer.IsEffectivelyVisible);
@@ -583,7 +744,7 @@ public sealed class FlyoutTests
             Assert.Equal("1:13:00", vm.TrayTimer);
             Assert.False(input.IsEffectivelyVisible);
             Assert.True(Find<Button>(panel, "SwitchDuration").IsEffectivelyVisible);
-            Assert.Equal(3, provider.Count);
+            Assert.Equal(2, provider.Count);
         });
 
     [Theory]
@@ -685,7 +846,7 @@ public sealed class FlyoutTests
             vm.ShowTrayTimer = true;
             Assert.Equal("47:00", vm.TrayTimer);
             Assert.True(vm.EffectiveDisplay);
-            Assert.Equal(4, provider.Count);
+            Assert.Equal(2, provider.Count);
             Assert.Equal(0, provider.Releases);
             Assert.Equal(position.X, panel.Position.X);
             await vm.StopSessionCommand.ExecuteAsync(null);

@@ -51,7 +51,9 @@ internal sealed class DesktopPreferences(MainViewModel main, MacKeepAwakeService
 
     private static string FormatNativeShortcut(GlobalShortcut shortcut)
     {
-        string prefix = OperatingSystem.IsMacOS() ? "⌘⌥⇧ " : "Ctrl+Alt+Shift+";
+        // The symbols have neutral direction and reverse in an RTL paragraph.
+        var prefix = !OperatingSystem.IsMacOS() ? "Ctrl+Alt+Shift+"
+            : Localization.CurrentLanguage is "ar" or "he" ? "Cmd+Opt+Shift+" : "⌘⌥⇧ ";
         bool russian = Localization.CurrentLanguage == "ru";
         string key = shortcut switch
         {
@@ -160,9 +162,8 @@ internal sealed class DesktopPreferences(MainViewModel main, MacKeepAwakeService
     private async Task ToggleShortcutAsync()
     {
         var command = main.ToggleSessionCommand;
-        bool stopping = main.HasSession;
-        if (main.Session.IsClosing || main.IsBusy || main.NeedsRecovery ||
-            (!stopping && !main.CanStart) || !command.CanExecute(null))
+        bool stopping = main.CanStop;
+        if ((!stopping && !main.CanStart) || !command.CanExecute(null))
         {
             ShowShortcutFailure("prefs.shortcutUnavailable");
             return;

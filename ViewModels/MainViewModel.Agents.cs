@@ -65,6 +65,54 @@ public sealed partial class MainViewModel
         }
     }
 
+    internal string AgentPauseSummary
+    {
+        get
+        {
+            var waitingForMains = 0;
+            var waitingForReading = 0;
+            var jobs = Agents!.Jobs;
+            for (var i = 0; i < jobs.Count; i++)
+            {
+                var session = jobs[i].Session;
+                if (session.AwaitingPowerStatus)
+                {
+                    waitingForReading++;
+                }
+                else if (session.Paused)
+                {
+                    waitingForMains++;
+                }
+            }
+            var mains = waitingForMains > 0
+                ? string.Format(Localization.T("agents.paused_mains"), waitingForMains) : "";
+            var reading = waitingForReading > 0
+                ? string.Format(Localization.T("agents.paused_unknown"), waitingForReading) : "";
+            return mains.Length > 0 && reading.Length > 0 ? $"{mains} · {reading}" : mains + reading;
+        }
+    }
+
+    internal string AgentProtectionAfterManualStop
+    {
+        get
+        {
+            if (!HasAgentJobs || !CanStop)
+            {
+                return "";
+            }
+
+            var remaining = ReadSharedProtection(includeManual: false);
+            return remaining.Active
+                ? string.Format(Localization.T("shared.after_stop"), FormatProtectionScope(
+                    remaining.Display.Active, remaining.Lid.Active))
+                : Localization.T(remaining.Visual.Mark == TrayMark.Paused ? "shared.after_stop_paused" : "shared.after_stop_uncertain");
+        }
+    }
+
+    internal static string FormatProtectionScope(bool display, bool lid) =>
+        Localization.T(display ? "detail.display" : lid ? "shared.computer" : "detail.system") +
+        (lid ? " · " + Localization.T("shared.lid") : "");
+
     // The three requests can end independently. Resolve the last confirmed owner of
     // each capability without allocating collections or maintaining another timer.
     internal readonly record struct ProtectionPeriod(AwakeSession? Timer, int Processes, bool Unlimited)
@@ -134,62 +182,67 @@ public sealed partial class MainViewModel
         }
     }
 
-    internal ProtectionOverview SharedProtection
+    internal ProtectionOverview SharedProtection => ReadSharedProtection(includeManual: true);
+
+    private ProtectionOverview ReadSharedProtection(bool includeManual)
     {
-        get
+        var manual = includeManual ? ManualTrayVisual : default;
+        if (manual.Mark == TrayMark.Recovery)
         {
-            var manual = ManualTrayVisual;
-            if (manual.Mark == TrayMark.Recovery)
-            {
-                return new(manual, default, default, default);
-            }
-            var computer = default(ProtectionPeriod);
-            var screen = default(ProtectionPeriod);
-            var lid = default(ProtectionPeriod);
-            var pending = IsBusy;
-            var partial = IsPartial || manual.Mark == TrayMark.Failed;
-            if (IsSessionActive)
-            {
-                computer = computer.Include(_session, IsProcessSession);
-                screen = EffectiveDisplay ? computer : default;
-                lid = EffectiveLid ? computer : default;
-            }
-
-            var jobs = Agents!.Jobs;
-            for (var i = 0; i < jobs.Count; i++)
-            {
-                var job = jobs[i];
-                var session = job.Session;
-                if (session.Phase == SessionPhase.Recovery)
-                {
-                    return new(new(TrayMark.Recovery), default, default, default);
-                }
-                pending |= session.Busy;
-                if (!session.IsActive)
-                {
-                    continue;
-                }
-                var process = job.Current.Mode == "process";
-                partial |= session.Partial;
-                computer = computer.Include(session, process);
-                if (job.Display)
-                {
-                    screen = screen.Include(session, process);
-                }
-                if (job.Lid)
-                {
-                    lid = lid.Include(session, process);
-                }
-            }
-
-            if (!computer.Active)
-            {
-                var inactive = pending ? TrayMark.Pending : partial ? TrayMark.Failed : TrayMark.Paused;
-                return new(new(inactive), default, default, default);
-            }
-            var mark = computer.Unlimited ? TrayMark.Unlimited : computer.Processes > 0 ? TrayMark.Process : TrayMark.Timed;
-            return new(new(mark, screen.Active, lid.Active, partial), computer, screen, lid);
+            return new(manual, default, default, default);
         }
+        var computer = default(ProtectionPeriod);
+        var screen = default(ProtectionPeriod);
+        var lid = default(ProtectionPeriod);
+        var pending = includeManual && IsBusy;
+        var partial = includeManual && (IsPartial || manual.Mark == TrayMark.Failed);
+        if (includeManual && IsSessionActive)
+        {
+            computer = computer.Include(_session, IsProcessSession);
+            screen = EffectiveDisplay ? computer : default;
+            lid = EffectiveLid ? computer : default;
+        }
+
+        var agents = Agents!;
+        var jobs = agents.Jobs;
+        for (var i = 0; i < jobs.Count; i++)
+        {
+            var job = jobs[i];
+            var session = job.Session;
+            if (session.Phase == SessionPhase.Recovery)
+            {
+                return new(new(TrayMark.Recovery), default, default, default);
+            }
+            pending |= session.Busy;
+            if (!session.IsActive)
+            {
+                continue;
+            }
+            var process = job.Current.Mode == "process";
+            partial |= session.Partial;
+            computer = computer.Include(session, process);
+            // A failed downgrade can keep an option held physically without a job asking for it.
+            if (job.Display && (includeManual || session.Options.PreventDisplaySleep))
+            {
+                screen = screen.Include(session, process);
+            }
+            if (job.Lid && (includeManual || session.Options.AllowClosedLid))
+            {
+                lid = lid.Include(session, process);
+            }
+        }
+
+        if (!computer.Active)
+        {
+            var inactive = pending ? TrayMark.Pending : partial ? TrayMark.Failed : TrayMark.Paused;
+            return new(new(inactive), default, default, default);
+        }
+        if (agents.LastConfirmed is null)
+        {
+            return new(new(TrayMark.Pending), default, default, default);
+        }
+        var mark = computer.Unlimited ? TrayMark.Unlimited : computer.Processes > 0 ? TrayMark.Process : TrayMark.Timed;
+        return new(new(mark, screen.Active, lid.Active, partial), computer, screen, lid);
     }
 
     internal string PersonalTitle
@@ -244,13 +297,39 @@ public sealed partial class MainViewModel
                     warning = string.Format(Localization.T(screen && lid ? "shared.no_both" :
                         screen ? "shared.no_screen" : "shared.no_lid"), job.Number);
                 }
-                else if (job.Display && !job.Session.Options.PreventDisplaySleep)
+                else
                 {
-                    warning = Localization.T("message.display_release");
+                    warning = AgentJobWarning(job);
                 }
             }
             return warning;
         }
+    }
+
+    internal static string? AgentJobWarning(AgentSessions.Job job)
+    {
+        var session = job.Session;
+        if (!session.Partial)
+        {
+            return null;
+        }
+        if (session.PendingLidRestore)
+        {
+            return Localization.T("recovery.pending");
+        }
+        var screen = session.Options.PreventDisplaySleep && !job.Display;
+        var lid = session.Options.AllowClosedLid && !job.Lid;
+        if (screen)
+        {
+            return lid ? $"{Localization.T("message.display")} {Localization.T("message.lid")}"
+                : Localization.T("message.display");
+        }
+        if (!session.Options.PreventDisplaySleep && job.Display)
+        {
+            return lid ? $"{Localization.T("message.display_release")} {Localization.T("message.lid")}"
+                : Localization.T("message.display_release");
+        }
+        return Localization.T(lid ? "message.lid" : "message.options");
     }
 
     internal double? TrayProgress => !HasAgentJobs ? SessionProgress :

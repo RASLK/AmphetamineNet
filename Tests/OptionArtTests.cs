@@ -1,11 +1,14 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Layout;
+using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using AmphetamineNet.Services;
 using AmphetamineNet.Views;
 using SkiaSharp;
@@ -125,6 +128,15 @@ public sealed class OptionArtTests
         var transition = Capture(window, 1);
         Assert.True(Changed(idle, transition) > 0);
 
+        toggle.IsChecked = false;
+        motion.ChangePower(theme, true, 0.05);
+        motion.Animate(theme, 0.05);
+        Assert.False(art.IsOn);
+        Assert.Equal(transition, Capture(window, 1));
+        motion.Animate(theme, 0.09);
+        Assert.NotEqual(Fingerprint(transition), Fingerprint(Capture(window, 1)));
+
+        toggle.IsChecked = true;
         motion.Reset(theme);
         var enabled = Capture(window, 1);
         Assert.False(motion.Moving);
@@ -134,6 +146,75 @@ public sealed class OptionArtTests
         Assert.False(art.IsOn);
         Assert.False(motion.Moving);
         Assert.Equal(idle, Capture(window, 1));
+    });
+
+    [Fact]
+    public Task SwitchMotifsHaveDistinctSilhouettesEvenWithOnePalette() => WithSwitch((window, toggle, motion, mark) =>
+    {
+        var off = new HashSet<string>();
+        var on = new HashSet<string>();
+        Assert.False(mark.IsHitTestVisible);
+
+        foreach (var theme in Appearance.Themes.Where(theme => theme != "system"))
+        {
+            toggle.IsChecked = false;
+            motion.Reset(theme);
+            Assert.True(off.Add(Fingerprint(CaptureMark(window, mark))), $"{theme} has a repeated off motif.");
+
+            toggle.IsChecked = true;
+            motion.Reset(theme);
+            Assert.True(on.Add(Fingerprint(CaptureMark(window, mark))), $"{theme} has a repeated on motif.");
+        }
+
+        toggle.IsEnabled = false;
+        Assert.False(mark.IsEffectivelyEnabled);
+        Assert.Equal(0, mark.Opacity);
+        var disabled = CaptureMark(window, mark);
+        motion.Reset("sakura");
+        Assert.Equal(disabled, CaptureMark(window, mark));
+        toggle.IsEnabled = true;
+        Assert.Equal(1, mark.Opacity);
+    });
+
+    [Fact]
+    public Task SwitchMotifReturnsThroughTheSamePoseWithoutMovingItsTrack() => WithSwitch((window, toggle, motion, mark) =>
+    {
+        const string theme = "ocean";
+        motion.Reset(theme);
+        var idle = Capture(window, 1);
+        var bounds = mark.Bounds;
+        var toggleBounds = toggle.Bounds;
+
+        motion.Aim(true, 0);
+        for (var frame = 1; frame <= 5; frame++)
+        {
+            motion.Animate(theme, frame * 0.04);
+        }
+
+        var entering = Capture(window, 1);
+        Assert.True(Changed(idle, entering) > 0);
+        motion.Aim(false, 0.2);
+        motion.Animate(theme, 0.2);
+        Assert.Equal(entering, Capture(window, 1));
+
+        motion.Animate(theme, 0.24);
+        var leaving = Capture(window, 1);
+        Assert.NotEqual(Fingerprint(entering), Fingerprint(leaving));
+        motion.Aim(true, 0.24);
+        motion.Animate(theme, 0.24);
+        Assert.Equal(leaving, Capture(window, 1));
+
+        motion.Aim(false, 0.24);
+        for (var frame = 1; frame <= 10; frame++)
+        {
+            motion.Animate(theme, 0.24 + frame * 0.04);
+        }
+
+        Assert.False(motion.Moving);
+        Assert.Equal(idle, Capture(window, 1));
+        Assert.Equal(bounds, mark.Bounds);
+        Assert.Equal(toggleBounds, toggle.Bounds);
+        Assert.False(toggle.IsChecked);
     });
 
     [Fact]
@@ -175,6 +256,60 @@ public sealed class OptionArtTests
             window.Close();
         }
     });
+
+    private static Task WithSwitch(Action<Window, ToggleSwitch, SessionPanel.OptionMotion, OptionArt.SwitchMark> test) =>
+        PanelTestSession.RunAsync(() =>
+        {
+            var art = new OptionArt { Opacity = 0 };
+            var toggle = new ToggleSwitch { IsChecked = false, OnContent = "", OffContent = "" };
+            var motion = new SessionPanel.OptionMotion(OptionKind.Power, art, toggle);
+            var window = new Window
+            {
+                Width = 50,
+                Height = 46,
+                Background = new SolidColorBrush(Color.FromUInt32(0xFFB6C7DB)),
+                Content = new Grid { Children = { art, toggle } },
+            };
+            var source = new Uri("avares://AmphetamineNet/Views/SessionPanelStyles.axaml");
+            window.Styles.Add(new StyleInclude(source) { Source = source });
+            PanelTheme.Apply(window, "light", motion: false);
+            window.SetRenderScaling(1);
+            window.Show();
+            try
+            {
+                Dispatcher.UIThread.RunJobs();
+                var mark = Assert.Single(toggle.GetVisualDescendants().OfType<OptionArt.SwitchMark>());
+                var grid = Assert.IsType<Grid>(mark.GetVisualParent());
+                var track = grid.Children.OfType<Border>().Single(child => child.Name == "SwitchKnobBounds");
+                var knob = grid.Children.OfType<Canvas>().Single(child => child.Name == "PART_SwitchKnob");
+                Assert.Equal(track.Bounds, mark.Bounds);
+                Assert.True(grid.Children.IndexOf(track) < grid.Children.IndexOf(mark));
+                Assert.True(grid.Children.IndexOf(mark) < grid.Children.IndexOf(knob));
+                test(window, toggle, motion, mark);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+    private static SKColor[] CaptureMark(Window window, OptionArt.SwitchMark mark)
+    {
+        // The native border and its antialiased edge can repaint independently of the mark.
+        var center = mark.TranslatePoint(new Point(mark.Bounds.Width / 2, mark.Bounds.Height / 2), window)!.Value;
+        const int radius = 7;
+        const int diameter = radius * 2 + 1;
+        var pixels = Capture(window, 1);
+        var region = new SKColor[diameter * diameter];
+        var stride = (int)window.ClientSize.Width;
+        var first = ((int)center.Y - radius) * stride + (int)center.X - radius;
+        for (var y = 0; y < diameter; y++)
+        {
+            Array.Copy(pixels, first + y * stride, region, y * diameter, diameter);
+        }
+
+        return region;
+    }
 
     private static SKColor[] Capture(Window window, int scale)
     {

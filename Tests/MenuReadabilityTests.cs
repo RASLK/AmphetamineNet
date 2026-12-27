@@ -82,6 +82,12 @@ public sealed class MenuReadabilityTests(ITestOutputHelper output)
                 using var settings = CheckText("settings");
             }
             var page = Assert.IsType<PreferencesPage>(panel.PreferencesHost.Content);
+            page.ControlsTab.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            foreach (var theme in Appearance.Themes.Skip(1))
+            {
+                main.Theme = theme;
+                using var controls = CheckText("controls");
+            }
             page.StatusTab.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             await preferences.Operation;
             foreach (var theme in Appearance.Themes.Skip(1))

@@ -61,6 +61,13 @@ public sealed class AppSettings
     /// <summary>Stable theme key. Older files follow the operating system.</summary>
     public string Theme { get; set; } = "system";
 
+    // Theme remains the last manual choice. The schedule never writes its current
+    // phase to disk. Favorites are replaced as a unit for pending save snapshots.
+    public bool AutomaticTheme { get; set; }
+    public string[]? FavoriteThemes { get; set; }
+    public int ThemeIntensity { get; set; } = 1;
+    public bool HapticsEnabled { get; set; }
+
     /// <summary>Allows optional motion in application windows, including the winter scene.</summary>
     public bool AnimationsEnabled { get; set; } = true;
 

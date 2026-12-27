@@ -26,6 +26,7 @@ enum {
 
 typedef struct {
     int32_t state, theme, options, level, compact, hover, scene, lidPose, lightPose;
+    int32_t mainsPose, fromState, blendStep;
 } FoldFrame;
 
 #if HAS_GLASS_SDK
@@ -74,6 +75,10 @@ typedef struct {
 {
     if (@available(macOS 26.0, *)) {
         NSGlassEffectView *material = (NSGlassEffectView *)_material;
+        CGFloat opacity = surfaceStrength(look);
+        if (self.alphaValue != opacity) {
+            self.alphaValue = opacity;
+        }
         NSRect body = glassFrame(look);
         if (!NSEqualRects(material.frame, body)) {
             material.frame = body;
@@ -177,6 +182,28 @@ static BOOL IsMenuBarRect(NSRect rect, NSRect screen, CGFloat thickness)
            baselineGap <= MAX(thickness, NSHeight(rect)) + 12;
 }
 
+// A status item can receive mouse-up before its window has a usable frame.
+// Use the actual click on that display, never the temporary window at (0, 0).
+static NSRect MenuBarClickRect(NSPoint point, NSRect screen, CGFloat thickness)
+{
+    CGFloat top = NSMaxY(screen);
+    if (!isfinite(point.x) || !isfinite(point.y) || !isfinite(thickness) || thickness <= 0 ||
+        point.x < NSMinX(screen) || point.x >= NSMaxX(screen) || point.y > top ||
+        point.y < top - thickness - 12) {
+        return NSZeroRect;
+    }
+    return NSMakeRect(floor(point.x), top - thickness, 1, thickness);
+}
+
+static void WriteMenuAnchor(NSRect rect, CGFloat primaryTop, int32_t *x, int32_t *y, int32_t *width, int32_t *height)
+{
+    // Avalonia.Native uses global AppKit points, reflected about the primary screen's top edge.
+    *x = (int32_t)floor(NSMinX(rect));
+    *y = (int32_t)floor(primaryTop - NSMaxY(rect));
+    *width = (int32_t)ceil(NSMaxX(rect)) - *x;
+    *height = (int32_t)ceil(primaryTop - NSMinY(rect)) - *y;
+}
+
 static BOOL ReadButtonBounds(NSStatusBarButton *button, int32_t *x, int32_t *y, int32_t *width, int32_t *height)
 {
     NSWindow *window = button.window;
@@ -191,13 +218,7 @@ static BOOL ReadButtonBounds(NSStatusBarButton *button, int32_t *x, int32_t *y, 
         return NO;
     }
 
-    // Avalonia.Native 12.1 uses global AppKit points for Window.Position and Screen.Bounds.
-    // Flip around the primary screen's top edge and preserve the clicked screen's global offset.
-    CGFloat originY = NSMaxY(primary.frame);
-    *x = (int32_t)floor(NSMinX(rect));
-    *y = (int32_t)floor(originY - NSMaxY(rect));
-    *width = (int32_t)ceil(NSMaxX(rect)) - *x;
-    *height = (int32_t)ceil(originY - NSMinY(rect)) - *y;
+    WriteMenuAnchor(rect, NSMaxY(primary.frame), x, y, width, height);
     return YES;
 }
 
@@ -260,11 +281,15 @@ static BOOL ReadButtonBounds(NSStatusBarButton *button, int32_t *x, int32_t *y, 
 
 - (void)displayImage:(NSImage *)image inButton:(NSStatusBarButton *)button
 {
-    CGImageRef pixels = self.preview.CGImage;
-    if (!button.window || !button.wantsLayer || !pixels) {
+    CGImageRef pixels = button.window && button.wantsLayer ? self.preview.CGImage : NULL;
+    if (!pixels) {
         [self removeArtwork];
         if (button.image != image) {
+            BOOL resized = !NSEqualSizes(button.image.size, image.size);
             button.image = image;
+            if (resized) {
+                [self placeGlass];
+            }
         }
         return;
     }
@@ -276,6 +301,7 @@ static BOOL ReadButtonBounds(NSStatusBarButton *button, int32_t *x, int32_t *y, 
             [button addSubview:_artwork];
         }
         [self placeArtwork];
+        [self placeGlass];
     }
     if (_artwork.art != image) {
         _artwork.art = image;
@@ -312,11 +338,12 @@ static BOOL ReadButtonBounds(NSStatusBarButton *button, int32_t *x, int32_t *y, 
         .dark = _dark,
         .wide = !frame.compact,
         .display = frame.lightPose < 0 ? (frame.options & 1) != 0 : ease((double)frame.lightPose / PoseSteps),
-        .lid = (active(frame.state) || frame.state == Waiting)
-                   ? (frame.lidPose < 0 ? (frame.options & 2) != 0 : ease((double)frame.lidPose / PoseSteps))
-                   : 0,
+        .lid = frame.lidPose >= 0 ? ease((double)frame.lidPose / PoseSteps)
+                                  : (active(frame.state) || frame.state == Waiting) && (frame.options & 2),
+        .fromState = frame.fromState,
+        .outgoing = frame.blendStep < 0 ? 0 : 1 - ease((double)frame.blendStep / PoseSteps),
         .warning = (frame.options & 4) != 0,
-        .mains = (frame.options & 8) != 0,
+        .mains = frame.mainsPose < 0 ? (frame.options & 8) != 0 : ease((double)frame.mainsPose / PoseSteps),
         .opaqueGlass = frame.theme == Glass && _opaqueGlass,
         .hover = (double)frame.hover / FrameLift,
         .fraction = (double)frame.level / ProgressSteps,
@@ -335,7 +362,7 @@ static BOOL ReadButtonBounds(NSStatusBarButton *button, int32_t *x, int32_t *y, 
     still.theme = theme;
     still.hover = still.scene = 0;
     still.compact = 1;
-    still.lidPose = still.lightPose = -1;
+    still.lidPose = still.lightPose = still.mainsPose = still.blendStep = -1;
     _swatch = (NSBitmapImageRep *)RenderFoldArtwork([self lookForFrame:still]).representations.firstObject;
     return _swatch;
 }
@@ -362,7 +389,8 @@ static BOOL ReadButtonBounds(NSStatusBarButton *button, int32_t *x, int32_t *y, 
         }
         _cacheBase = base;
     }
-    BOOL cache = frame.lidPose < 0 && frame.lightPose < 0 && (frame.hover == 0 || frame.hover == FrameLift);
+    BOOL cache = frame.lidPose < 0 && frame.lightPose < 0 && frame.mainsPose < 0 && frame.blendStep < 0 &&
+                 (frame.hover == 0 || frame.hover == FrameLift);
     NSInteger index = frame.scene + (frame.hover == 0 ? 0 : SceneFrames);
     NSImage *image = cache ? _artworkCache[index] : nil;
     if (!image) {
@@ -384,7 +412,11 @@ static BOOL ReadButtonBounds(NSStatusBarButton *button, int32_t *x, int32_t *y, 
         if (!_glass) {
             _glass = [[StatusGlassBacking alloc] initWithFrame:NSZeroRect];
         }
-        [self placeGlass];
+        // Frame notifications, text changes and image slot changes lay out the
+        // backing. A new menu bar parent can also appear without a resize.
+        if (_glass.superview != button.superview) {
+            [self placeGlass];
+        }
         [_glass applyLook:look];
         return;
     }
@@ -476,12 +508,30 @@ static BOOL ReadButtonBounds(NSStatusBarButton *button, int32_t *x, int32_t *y, 
         return;
     }
     int32_t x = 0, y = 0, width = 0, height = 0;
-    ReadButtonBounds(button, &x, &y, &width, &height);
+    BOOL pointer = event.type == NSEventTypeLeftMouseUp || event.type == NSEventTypeRightMouseUp ||
+                   event.type == NSEventTypeLeftMouseDown;
+    if (!ReadButtonBounds(button, &x, &y, &width, &height) && pointer) {
+        // The global mouse-up belongs to the clicked display even if the status
+        // window is still at the origin and the pointer has since moved away.
+        CGEventRef click = event.CGEvent;
+        NSPoint point = click ? CGEventGetUnflippedLocation(click) :
+            (event.window ? [event.window convertPointToScreen:event.locationInWindow] : event.locationInWindow);
+        NSArray<NSScreen *> *screens = NSScreen.screens;
+        for (NSScreen *screen in screens) {
+            NSRect rect = MenuBarClickRect(point, screen.frame, NSStatusBar.systemStatusBar.thickness);
+            if (!NSIsEmptyRect(rect)) {
+                WriteMenuAnchor(rect, NSMaxY(screens.firstObject.frame), &x, &y, &width, &height);
+                break;
+            }
+        }
+    }
 
-    if (@available(macOS 14.0, *)) {
-        [NSApp activate];
-    } else {
-        [NSApp activateIgnoringOtherApps:YES];
+    if (width > 0 && self.item.statusBar != nil) {
+        if (@available(macOS 14.0, *)) {
+            [NSApp activate];
+        } else {
+            [NSApp activateIgnoringOtherApps:YES];
+        }
     }
     if (self.click != NULL) {
         self.click(x, y, width, height);
@@ -489,6 +539,16 @@ static BOOL ReadButtonBounds(NSStatusBarButton *button, int32_t *x, int32_t *y, 
 }
 
 @end
+
+void amp_feedback(void)
+{
+    @autoreleasepool {
+        if (NSThread.isMainThread && NSApp != nil) {
+            [NSHapticFeedbackManager.defaultPerformer performFeedbackPattern:NSHapticFeedbackPatternGeneric
+                                                             performanceTime:NSHapticFeedbackPerformanceTimeNow];
+        }
+    }
+}
 
 void *amphetamine_status_item_create_fold_v11(StatusItemClick click, StatusItemHover hover, StatusItemMotion motion,
                                                StatusItemQuickClick quickClick)
@@ -544,22 +604,41 @@ void *amphetamine_status_item_create_fold_v11(StatusItemClick click, StatusItemH
     }
 }
 
-void amphetamine_status_item_show_fold(void *handle, int32_t state, int32_t theme, int32_t options, int32_t level,
-                                       int32_t compact, int32_t hover, int32_t scene, int32_t lidPose,
-                                       int32_t lightPose, int32_t transition)
+// Keep the previous entry points usable by an older managed host. A new
+// host checks for v12 at creation, before sending any extended frames.
+void *amphetamine_status_item_create_fold_v12(StatusItemClick click, StatusItemHover hover, StatusItemMotion motion,
+                                              StatusItemQuickClick quickClick)
+{
+    return amphetamine_status_item_create_fold_v11(click, hover, motion, quickClick);
+}
+
+void amphetamine_status_item_show_fold_v2(void *handle, int32_t state, int32_t theme, int32_t options, int32_t level,
+                                          int32_t compact, int32_t hover, int32_t scene, int32_t lidPose,
+                                          int32_t lightPose, int32_t transition, int32_t mainsPose,
+                                          int32_t fromState, int32_t blendStep)
 {
     if (!handle || (uint32_t)state > Restore || (uint32_t)theme >= ThemeCount || (uint32_t)options > 15 ||
         (uint32_t)level > ProgressSteps || (uint32_t)compact > 1 || (uint32_t)hover > FrameLift ||
         (uint32_t)scene >= SceneFrames || lidPose < -1 || lidPose > PoseSteps || lightPose < -1 ||
-        lightPose > PoseSteps) {
+        lightPose > PoseSteps || mainsPose < -1 || mainsPose > PoseSteps || (uint32_t)fromState > Restore ||
+        blendStep < -1 || blendStep > PoseSteps) {
         return;
     }
 
     @autoreleasepool {
         AmphetamineStatusItem *host = (__bridge AmphetamineStatusItem *)handle;
-        [host showFrame:(FoldFrame){state, theme, options, level, compact, hover, scene, lidPose, lightPose}
+        [host showFrame:(FoldFrame){state, theme, options, level, compact, hover, scene, lidPose, lightPose,
+                                    mainsPose, fromState, blendStep}
               transition:transition != 0];
     }
+}
+
+void amphetamine_status_item_show_fold(void *handle, int32_t state, int32_t theme, int32_t options, int32_t level,
+                                       int32_t compact, int32_t hover, int32_t scene, int32_t lidPose,
+                                       int32_t lightPose, int32_t transition)
+{
+    amphetamine_status_item_show_fold_v2(handle, state, theme, options, level, compact, hover, scene, lidPose,
+                                         lightPose, transition, -1, 0, -1);
 }
 
 // Borrowed on the UI thread until the next frame. Copy the full landscape,
