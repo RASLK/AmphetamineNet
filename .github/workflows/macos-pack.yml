@@ -25,18 +25,26 @@ env:
   PROJECT: AmphetamineNet.csproj
 
 jobs:
+  platforms:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - id: targets
+        run: python3 .github/scripts/release_platforms.py macos >> "$GITHUB_OUTPUT"
+
   macos-pack:
+    needs: platforms
     name: ${{ matrix.asset_stem }}
-    runs-on: macos-26-intel
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - rid: osx-arm64
-            asset_stem: macos-arm64
-          - rid: osx-x64
-            asset_stem: macos-intel
+      matrix: ${{ fromJSON(needs.platforms.outputs.matrix) }}
 
     steps:
       - uses: actions/checkout@v5
@@ -87,10 +95,10 @@ jobs:
           echo "Disk space before DMG build:"
           df -h /
           VERSION="${{ steps.ver.outputs.version }}"
-          STEM="${{ matrix.asset_stem }}"
+          SUFFIX="${{ matrix.suffix }}"
           OUT="publish/${{ matrix.rid }}"
           BIN="$OUT/AmphetamineNet"
-          DMG="dist/AmphetamineNet-${VERSION}-${STEM}.dmg"
+          DMG="dist/AmphetamineNet-${VERSION}-${SUFFIX}"
           chmod +x packaging/macos/create-app-dmg.sh
           packaging/macos/create-app-dmg.sh "$BIN" "$VERSION" "$DMG" \
             Assets/tray.png "$OUT/libcvdisplaylink_fix.dylib"

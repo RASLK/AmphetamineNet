@@ -1,0 +1,77 @@
+name: Sync release links
+
+on:
+  # Releases published with GITHUB_TOKEN need workflow_run as well as release.
+  workflow_run:
+    workflows: [Release, "Release (auto-tag on branch push)"]
+    types: [completed]
+  release:
+    types: [published]
+  schedule:
+    - cron: '15 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-release-links
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'RASLK/AmphetamineNet' && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      changed: ${{ steps.preview.outputs.changed }}
+      base: ${{ steps.preview.outputs.base }}
+      patch: ${{ steps.preview.outputs.patch }}
+      release: ${{ steps.preview.outputs.release }}
+    steps:
+      # Always use trusted main, never code or artifacts from the triggering run.
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Prepare archive reader
+        run: bash .github/scripts/setup-archive-reader.sh
+      - name: Prepare and preview the latest stable download links
+        id: preview
+        run: |
+          python3 -B -m unittest discover -s .github/scripts
+          python3 -B .github/scripts/sync_readmes.py --verify-downloads --proof "$RUNNER_TEMP/verified-release"
+          echo "release=$(cat "$RUNNER_TEMP/verified-release")" >> "$GITHUB_OUTPUT"
+          git diff --check
+          if ! git diff --quiet -- README.md 'docs/README.*.md'; then
+            git diff -- README.md 'docs/README.*.md'
+            echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            echo "patch=$(bash .github/scripts/readme-patch.sh)" >> "$GITHUB_OUTPUT"
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Validate updated documentation
+        if: steps.preview.outputs.changed == 'true'
+        run: bash .github/scripts/check-docs.sh
+
+  publish:
+    needs: sync
+    if: needs.sync.outputs.changed == 'true' && vars.AUTO_SYNC_READMES == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.sync.outputs.base }}
+          persist-credentials: false
+      - name: Recheck the latest release and push without overwriting concurrent edits
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_PATCH: ${{ needs.sync.outputs.patch }}
+          EXPECTED_RELEASE: ${{ needs.sync.outputs.release }}
+        run: bash .github/scripts/publish-readmes.sh

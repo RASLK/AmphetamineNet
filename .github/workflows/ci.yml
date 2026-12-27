@@ -21,17 +21,24 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 jobs:
+  platforms:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - id: targets
+        run: python3 .github/scripts/release_platforms.py ci >> "$GITHUB_OUTPUT"
+
   build:
+    needs: platforms
     name: Build and test (${{ matrix.os }})
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: macos-26-intel
-          - os: windows-latest
-            rid: win-x64
-          - os: ubuntu-latest
-            rid: linux-x64
+      matrix: ${{ fromJSON(needs.platforms.outputs.matrix) }}
     timeout-minutes: 25
     runs-on: ${{ matrix.os }}
 
@@ -65,10 +72,11 @@ jobs:
         env:
           PACKAGE_VERSION: ${{ inputs.version }}
           RID: ${{ matrix.rid }}
+          PACKAGE_SUFFIX: ${{ matrix.suffix }}
         run: |
           $ErrorActionPreference = 'Stop'
           $out = 'publish/AmphetamineNet'
-          $name = "AmphetamineNet-$env:PACKAGE_VERSION-$env:RID"
+          $archive = "AmphetamineNet-$env:PACKAGE_VERSION-$env:PACKAGE_SUFFIX"
           dotnet publish AmphetamineNet.csproj -c Release -r $env:RID --self-contained true -o $out `
             -p:Version=$env:PACKAGE_VERSION -p:DebugType=None -p:DebugSymbols=false
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -84,7 +92,6 @@ jobs:
             }
             # Native NuGet packages can ship symbols even when compiler symbols are disabled.
             Get-ChildItem -LiteralPath $out -Filter '*.pdb' -File | Remove-Item
-            $archive = "$name.zip"
             Compress-Archive -Path $out -DestinationPath "dist/$archive"
           } else {
             foreach ($file in 'AmphetamineNet','libcoreclr.so','libSkiaSharp.so','libHarfBuzzSharp.so') {
@@ -93,7 +100,6 @@ jobs:
             Copy-Item -LiteralPath 'packaging/linux/install-desktop.sh' -Destination "$out/install-desktop.sh"
             chmod +x "$out/AmphetamineNet" "$out/install-desktop.sh"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            $archive = "$name.tar.gz"
             tar -czf "dist/$archive" -C publish AmphetamineNet
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }

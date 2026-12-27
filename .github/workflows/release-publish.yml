@@ -18,25 +18,31 @@ on:
 permissions:
   contents: write
 
+# Serialize the release and tap together. The next stable run must see the
+# previous tap update before it decides whether to advance the cask.
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   release:
     name: Create GitHub Release
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    concurrency:
-      # Keep the draft and final publication in one queue shared by both release workflows.
-      group: publish-release
-      cancel-in-progress: false
-      queue: max
     env:
       PACKAGE_VERSION: ${{ inputs.version }}
       RELEASE_TAG: ${{ inputs.tag }}
-      PACKAGE_SUFFIXES: macos-arm64.dmg macos-intel.dmg win-x64.zip linux-x64.tar.gz
     steps:
       - uses: actions/checkout@v5
         with:
           ref: refs/tags/${{ inputs.tag }}
           persist-credentials: false
+
+      - name: Resolve release filenames
+        run: |
+          test "$RELEASE_TAG" = "v$PACKAGE_VERSION"
+          python3 .github/scripts/release_platforms.py release >> "$GITHUB_ENV"
 
       - name: Check the release tag and publication state
         id: existing
@@ -109,6 +115,14 @@ jobs:
             sha256sum "$file" | diff -u "$file.sha256sum" -
           done
 
+      - name: Prepare archive reader
+        if: steps.existing.outputs.published == 'false'
+        run: bash .github/scripts/setup-archive-reader.sh
+
+      - name: Check application versions before creating the draft
+        if: steps.existing.outputs.published == 'false'
+        run: python3 -B .github/scripts/package_versions.py --all artifacts "$PACKAGE_VERSION"
+
       - name: Generate Homebrew cask
         if: steps.existing.outputs.published == 'false'
         shell: bash
@@ -121,8 +135,8 @@ jobs:
           RELEASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
 
           # Читаем хэши файлов
-          ARM_SHA256=$(awk '{print $1}' "artifacts/AmphetamineNet-${VERSION}-macos-arm64.dmg.sha256sum")
-          INTEL_SHA256=$(awk '{print $1}' "artifacts/AmphetamineNet-${VERSION}-macos-intel.dmg.sha256sum")
+          ARM_SHA256=$(awk '{print $1}' "artifacts/AmphetamineNet-${VERSION}-${ARM_SUFFIX}.sha256sum")
+          INTEL_SHA256=$(awk '{print $1}' "artifacts/AmphetamineNet-${VERSION}-${INTEL_SUFFIX}.sha256sum")
 
           mkdir -p artifacts/homebrew
 
@@ -133,11 +147,11 @@ jobs:
             sha256 arm: "${ARM_SHA256}", intel: "${INTEL_SHA256}"
 
             on_arm do
-              url "${RELEASE_URL}/AmphetamineNet-${VERSION}-macos-arm64.dmg"
+              url "${RELEASE_URL}/AmphetamineNet-${VERSION}-${ARM_SUFFIX}"
             end
 
             on_intel do
-              url "${RELEASE_URL}/AmphetamineNet-${VERSION}-macos-intel.dmg"
+              url "${RELEASE_URL}/AmphetamineNet-${VERSION}-${INTEL_SUFFIX}"
             end
 
             name "AmphetamineNet"
@@ -179,10 +193,7 @@ jobs:
 
             | Platform | Installer |
             | --- | --- |
-            | macOS Apple Silicon | `AmphetamineNet-*-macos-arm64.dmg` |
-            | macOS Intel | `AmphetamineNet-*-macos-intel.dmg` |
-            | Windows x64 | `AmphetamineNet-*-win-x64.zip` |
-            | Linux x64 | `AmphetamineNet-*-linux-x64.tar.gz` |
+            ${{ env.DOWNLOAD_ROWS }}
             | Homebrew Cask | `AmphetamineNet-*-homebrew-cask.rb` |
 
             Extract the full Windows or Linux archive before running the executable. Each platform package has a matching **`.sha256sum`** — verify with:
@@ -190,7 +201,7 @@ jobs:
 
             The Homebrew cask selects the macOS download for your processor.
 
-            **Unsigned build:** if Gatekeeper blocks the app, right-click → **Open**.
+            macOS builds have no Apple Developer ID signature. See [Apple’s instructions](https://support.apple.com/en-us/102445) before opening the app.
           fail_on_unmatched_files: true
           files: |
             artifacts/*.dmg
