@@ -1,6 +1,6 @@
 # AmphetamineNet
 
-[![Dernière version](https://img.shields.io/github/v/release/RASLK/AmphetamineNet)](https://github.com/RASLK/AmphetamineNet/releases/latest) [![CI sur main](https://img.shields.io/github/actions/workflow/status/RASLK/AmphetamineNet/ci.yml?branch=main&label=CI)](https://github.com/RASLK/AmphetamineNet/actions/workflows/ci.yml) [![Licence](https://img.shields.io/github/license/RASLK/AmphetamineNet)](../LICENSE) [![Téléchargements de fichiers](https://img.shields.io/github/downloads/RASLK/AmphetamineNet/total)](https://github.com/RASLK/AmphetamineNet/releases)
+[![Dernière version](https://img.shields.io/github/v/release/RASLK/AmphetamineNet?label=Version)](https://github.com/RASLK/AmphetamineNet/releases/latest) [![CI sur main](https://img.shields.io/github/actions/workflow/status/RASLK/AmphetamineNet/ci.yml?branch=main&label=CI)](https://github.com/RASLK/AmphetamineNet/actions/workflows/ci.yml) [![Licence](https://img.shields.io/github/license/RASLK/AmphetamineNet?label=Licence)](../LICENSE) [![Téléchargements de fichiers](https://img.shields.io/github/downloads/RASLK/AmphetamineNet/total?label=T%C3%A9l%C3%A9chargements)](https://github.com/RASLK/AmphetamineNet/releases)
 
 [English](../README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · **Français** · [中文](README.zh.md) · [日本語](README.ja.md)
 
@@ -8,7 +8,7 @@ AmphetamineNet empêche la mise en veille de votre ordinateur pendant un téléc
 
 **[Choisir un téléchargement](#installation)** · [Dernière version](https://github.com/RASLK/AmphetamineNet/releases/latest) · [Toutes les versions](https://github.com/RASLK/AmphetamineNet/releases) · [Nouveautés de la version 1.3.0 (en anglais)](guide.md#whats-new-in-130) · [Guide (en anglais)](guide.md)
 
-![Démonstration sur Mac avec choix d’un thème et icône de la barre des menus au repos, en session illimitée, en pause puis à la reprise. Les changements d’alimentation sont simulés.](media/showcase.gif)
+![Démonstration sur Mac avec choix d’un thème et icône de la barre des menus au repos, en session illimitée, en pause puis à la reprise. Les changements d’alimentation sont simulés.](media/showcase-fr.gif)
 
 ## Installation
 

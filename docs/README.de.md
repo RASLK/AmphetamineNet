@@ -1,6 +1,6 @@
 # AmphetamineNet
 
-[![Neueste Version](https://img.shields.io/github/v/release/RASLK/AmphetamineNet)](https://github.com/RASLK/AmphetamineNet/releases/latest) [![CI auf main](https://img.shields.io/github/actions/workflow/status/RASLK/AmphetamineNet/ci.yml?branch=main&label=CI)](https://github.com/RASLK/AmphetamineNet/actions/workflows/ci.yml) [![Lizenz](https://img.shields.io/github/license/RASLK/AmphetamineNet)](../LICENSE) [![Dateidownloads](https://img.shields.io/github/downloads/RASLK/AmphetamineNet/total)](https://github.com/RASLK/AmphetamineNet/releases)
+[![Neueste Version](https://img.shields.io/github/v/release/RASLK/AmphetamineNet?label=Version)](https://github.com/RASLK/AmphetamineNet/releases/latest) [![CI auf main](https://img.shields.io/github/actions/workflow/status/RASLK/AmphetamineNet/ci.yml?branch=main&label=CI)](https://github.com/RASLK/AmphetamineNet/actions/workflows/ci.yml) [![Lizenz](https://img.shields.io/github/license/RASLK/AmphetamineNet?label=Lizenz)](../LICENSE) [![Dateidownloads](https://img.shields.io/github/downloads/RASLK/AmphetamineNet/total?label=Downloads)](https://github.com/RASLK/AmphetamineNet/releases)
 
 [English](../README.md) · [Русский](README.ru.md) · **Deutsch** · [Français](README.fr.md) · [中文](README.zh.md) · [日本語](README.ja.md)
 
@@ -8,7 +8,7 @@ AmphetamineNet hält deinen Computer bei Downloads, Präsentationen und langen B
 
 **[Download auswählen](#installation)** · [Neueste Version](https://github.com/RASLK/AmphetamineNet/releases/latest) · [Alle Versionen](https://github.com/RASLK/AmphetamineNet/releases) · [Neu in 1.3.0 (Englisch)](guide.md#whats-new-in-130) · [Anleitung (Englisch)](guide.md)
 
-![Demo auf dem Mac mit Designauswahl und dem Menüleistensymbol im Leerlauf, in einer unbegrenzten Sitzung, in der Pause und nach dem Fortsetzen. Der Stromwechsel ist simuliert.](media/showcase.gif)
+![Demo auf dem Mac mit Designauswahl und dem Menüleistensymbol im Leerlauf, in einer unbegrenzten Sitzung, in der Pause und nach dem Fortsetzen. Der Stromwechsel ist simuliert.](media/showcase-de.gif)
 
 ## Installation
 

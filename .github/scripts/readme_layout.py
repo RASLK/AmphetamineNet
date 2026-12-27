@@ -52,7 +52,7 @@ def check_page(page, text):
     require(platforms, labels["profile.only_mains"])
     require(agents, " → ".join(labels[key] for key in ("prefs.title", "prefs.general", "prefs.mcp")),
             labels["agents.more"])
-    for section, image in [(intro, "showcase.gif"), (session, "themes.webp"), (platforms, "tray-power-v1.3.gif")]:
+    for section, image in [(intro, f"showcase-{locale}.gif"), (session, "themes.webp"), (platforms, "tray-power-v1.3.gif")]:
         target = ("docs/" if page == "README.md" else "") + "media/" + image
         if not re.search(r"!\[[^\]\n]+\]\(" + re.escape(target) + r"\)", section):
             raise ValueError(f"Missing image or alt text: {image}")

@@ -1,6 +1,6 @@
 # AmphetamineNet
 
-[![最新版本](https://img.shields.io/github/v/release/RASLK/AmphetamineNet)](https://github.com/RASLK/AmphetamineNet/releases/latest) [![main 分支构建](https://img.shields.io/github/actions/workflow/status/RASLK/AmphetamineNet/ci.yml?branch=main&label=CI)](https://github.com/RASLK/AmphetamineNet/actions/workflows/ci.yml) [![许可证](https://img.shields.io/github/license/RASLK/AmphetamineNet)](../LICENSE) [![文件下载次数](https://img.shields.io/github/downloads/RASLK/AmphetamineNet/total)](https://github.com/RASLK/AmphetamineNet/releases)
+[![最新版本](https://img.shields.io/github/v/release/RASLK/AmphetamineNet?label=%E7%89%88%E6%9C%AC)](https://github.com/RASLK/AmphetamineNet/releases/latest) [![main 分支构建](https://img.shields.io/github/actions/workflow/status/RASLK/AmphetamineNet/ci.yml?branch=main&label=CI)](https://github.com/RASLK/AmphetamineNet/actions/workflows/ci.yml) [![许可证](https://img.shields.io/github/license/RASLK/AmphetamineNet?label=%E8%AE%B8%E5%8F%AF%E8%AF%81)](../LICENSE) [![文件下载次数](https://img.shields.io/github/downloads/RASLK/AmphetamineNet/total?label=%E4%B8%8B%E8%BD%BD%E9%87%8F)](https://github.com/RASLK/AmphetamineNet/releases)
 
 [English](../README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · **中文** · [日本語](README.ja.md)
 
@@ -8,7 +8,7 @@ AmphetamineNet 可防止电脑在下载、演示或长时间计算时自动休�
 
 **[按系统下载](#安装)** · [最新版本](https://github.com/RASLK/AmphetamineNet/releases/latest) · [所有版本](https://github.com/RASLK/AmphetamineNet/releases) · [1.3.0 更新内容（英文）](guide.md#whats-new-in-130) · [使用指南（英文）](guide.md)
 
-![Mac 演示。选择主题，查看菜单栏图标在闲置、无限时会话、暂停和恢复时的变化。电源切换为模拟操作。](media/showcase.gif)
+![Mac 演示。选择主题，查看菜单栏图标在闲置、无限时会话、暂停和恢复时的变化。电源切换为模拟操作。](media/showcase-zh.gif)
 
 ## 安装
 

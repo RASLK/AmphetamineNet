@@ -1,6 +1,6 @@
 # AmphetamineNet
 
-[![最新リリース](https://img.shields.io/github/v/release/RASLK/AmphetamineNet)](https://github.com/RASLK/AmphetamineNet/releases/latest) [![main の CI](https://img.shields.io/github/actions/workflow/status/RASLK/AmphetamineNet/ci.yml?branch=main&label=CI)](https://github.com/RASLK/AmphetamineNet/actions/workflows/ci.yml) [![ライセンス](https://img.shields.io/github/license/RASLK/AmphetamineNet)](../LICENSE) [![ファイルのダウンロード数](https://img.shields.io/github/downloads/RASLK/AmphetamineNet/total)](https://github.com/RASLK/AmphetamineNet/releases)
+[![最新リリース](https://img.shields.io/github/v/release/RASLK/AmphetamineNet?label=%E3%83%90%E3%83%BC%E3%82%B8%E3%83%A7%E3%83%B3)](https://github.com/RASLK/AmphetamineNet/releases/latest) [![main の CI](https://img.shields.io/github/actions/workflow/status/RASLK/AmphetamineNet/ci.yml?branch=main&label=CI)](https://github.com/RASLK/AmphetamineNet/actions/workflows/ci.yml) [![ライセンス](https://img.shields.io/github/license/RASLK/AmphetamineNet?label=%E3%83%A9%E3%82%A4%E3%82%BB%E3%83%B3%E3%82%B9)](../LICENSE) [![ファイルのダウンロード数](https://img.shields.io/github/downloads/RASLK/AmphetamineNet/total?label=%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89)](https://github.com/RASLK/AmphetamineNet/releases)
 
 [English](../README.md) · [Русский](README.ru.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [中文](README.zh.md) · **日本語**
 
@@ -8,7 +8,7 @@ AmphetamineNet は、ダウンロードやプレゼン、時間のかかる処�
 
 **[OS 別ダウンロード](#インストール)** · [最新リリース](https://github.com/RASLK/AmphetamineNet/releases/latest) · [すべてのリリース](https://github.com/RASLK/AmphetamineNet/releases) · [1.3.0 の新機能（英語）](guide.md#whats-new-in-130) · [ガイド（英語）](guide.md)
 
-![Mac でのテーマ選択とメニューバーアイコンのデモ。待機、無期限のセッション、一時停止、再開を表示します。電源の切り替えはシミュレーションです。](media/showcase.gif)
+![Mac でのテーマ選択とメニューバーアイコンのデモ。待機、無期限のセッション、一時停止、再開を表示します。電源の切り替えはシミュレーションです。](media/showcase-ja.gif)
 
 ## インストール
 

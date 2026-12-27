@@ -109,7 +109,7 @@ class ReadmeTests(unittest.TestCase):
         path = self.root / "docs/README.fr.md"
         text = path.read_text()
         for marker in ["## Installation", "README.de.md", "Garder l’écran allumé", "Agents locaux (MCP)", "⌘⌥⇧ A / E", "macOS | Windows | Linux",
-                       "themes.webp", "showcase.gif", "tray-power-v1.3.gif", "awake_status",
+                       "themes.webp", "showcase-fr.gif", "tray-power-v1.3.gif", "awake_status",
                        "guide.md#settings-and-quick-actions", "brew install --cask"]:
             with self.subTest(marker=marker):
                 self.assertIn(marker, text)
@@ -126,3 +126,14 @@ class ReadmeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "stale tap"):
                 sync.main(["--expected", "same-release"])
             write.assert_not_called()
+
+    def test_reject_showcase_from_another_language(self):
+        for page in sync.PAGES:
+            path = self.root / page
+            lang = "en" if page == "README.md" else page.split(".")[1]
+            original = path.read_text()
+            wrong = "en" if lang == "ru" else "ru"
+            with self.subTest(page=page):
+                path.write_text(original.replace(f"showcase-{lang}.gif", f"showcase-{wrong}.gif"))
+                self.rejected()
+                path.write_text(original)

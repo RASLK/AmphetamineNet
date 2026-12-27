@@ -1,6 +1,6 @@
 # AmphetamineNet
 
-[![Последний релиз](https://img.shields.io/github/v/release/RASLK/AmphetamineNet)](https://github.com/RASLK/AmphetamineNet/releases/latest) [![Проверки main](https://img.shields.io/github/actions/workflow/status/RASLK/AmphetamineNet/ci.yml?branch=main&label=CI)](https://github.com/RASLK/AmphetamineNet/actions/workflows/ci.yml) [![Лицензия](https://img.shields.io/github/license/RASLK/AmphetamineNet)](../LICENSE) [![Скачивания файлов](https://img.shields.io/github/downloads/RASLK/AmphetamineNet/total)](https://github.com/RASLK/AmphetamineNet/releases)
+[![Последний релиз](https://img.shields.io/github/v/release/RASLK/AmphetamineNet?label=%D0%92%D0%B5%D1%80%D1%81%D0%B8%D1%8F)](https://github.com/RASLK/AmphetamineNet/releases/latest) [![Проверки main](https://img.shields.io/github/actions/workflow/status/RASLK/AmphetamineNet/ci.yml?branch=main&label=CI)](https://github.com/RASLK/AmphetamineNet/actions/workflows/ci.yml) [![Лицензия](https://img.shields.io/github/license/RASLK/AmphetamineNet?label=%D0%9B%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F)](../LICENSE) [![Скачивания файлов](https://img.shields.io/github/downloads/RASLK/AmphetamineNet/total?label=%D0%97%D0%B0%D0%B3%D1%80%D1%83%D0%B7%D0%BA%D0%B8)](https://github.com/RASLK/AmphetamineNet/releases)
 
 [English](../README.md) · **Русский** · [Deutsch](README.de.md) · [Français](README.fr.md) · [中文](README.zh.md) · [日本語](README.ja.md)
 
@@ -8,7 +8,7 @@ AmphetamineNet не даёт компьютеру уснуть во время �
 
 **[Скачать для своей ОС](#установка)** · [Последний релиз](https://github.com/RASLK/AmphetamineNet/releases/latest) · [Все версии](https://github.com/RASLK/AmphetamineNet/releases) · [Что изменилось в 1.3.0](guide.ru.md#что-изменилось-в-130) · [Руководство](guide.ru.md)
 
-![Демонстрация на Mac. Выбор темы и значок в строке меню в ожидании, во время бессрочного сеанса, на паузе и после возобновления. Смена питания имитируется.](media/showcase.gif)
+![Демонстрация на Mac. Выбор темы и значок в строке меню в ожидании, во время бессрочного сеанса, на паузе и после возобновления. Смена питания имитируется.](media/showcase-ru.gif)
 
 ## Установка
 

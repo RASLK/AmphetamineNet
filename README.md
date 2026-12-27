@@ -8,7 +8,7 @@ Keep your computer awake while a download, build or presentation runs. Let the d
 
 **[Choose a download](#install)** · [Latest release](https://github.com/RASLK/AmphetamineNet/releases/latest) · [All releases](https://github.com/RASLK/AmphetamineNet/releases) · [What’s new in 1.3.0](docs/guide.md#whats-new-in-130) · [User guide](docs/guide.md)
 
-![Mac demo of theme selection and the menu bar icon through idle, unlimited, paused and resumed states. Power changes are simulated.](docs/media/showcase.gif)
+![Mac demo of theme selection and the menu bar icon through idle, unlimited, paused and resumed states. Power changes are simulated.](docs/media/showcase-en.gif)
 
 ## Install
 
