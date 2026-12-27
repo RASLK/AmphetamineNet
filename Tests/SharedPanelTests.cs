@@ -240,6 +240,10 @@ public sealed class SharedPanelTests
 
         var build = await test.Acquire(new { requestId = Guid.NewGuid(), mode = "timer", minutes = 12, label = "Build" });
         Assert.Equal("1 / 2", jobs.Position.Text);
+        // Acquisition can complete synchronously before the lazy ContentControl
+        // attaches its presenter. Keyboard input arrives after layout.
+        panel.UpdateLayout();
+        Assert.Same(panel, TopLevel.GetTopLevel(jobs.Next));
         Assert.True(jobs.Next.Focus(NavigationMethod.Tab));
         jobs.Next.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Right });
         Assert.Equal("2 / 2", jobs.Position.Text);
