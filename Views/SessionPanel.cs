@@ -380,7 +380,10 @@ internal sealed partial class SessionPanel : Window
         // Shared sessions need a disclosure row and an owner label. Reserve that space
         // in the illustration and gaps, keeping the hit targets at least 44 DIP high.
         var dense = (shared || _restart) && !appearance && !_compact;
-        HeaderArt.Height = appearance ? 108 : dense ? 126 : 148;
+        // On short displays allow for wrapping with taller fallback fonts.
+        // Reclaim space from artwork and gaps, keeping the controls intact.
+        var shortFlyout = IsFlyout && MaxHeight - 2 * FrameInset < 630 && !appearance && !_compact;
+        HeaderArt.Height = appearance ? 108 : (dense ? 126 : 148) - (shortFlyout ? 14 : 0);
         HeaderArt.IsVisible = !_compact;
         Header.MinHeight = _compact ? 0 : HeaderArt.Height;
         // A confirmed power option can make the deadline summary wrap to a second line.
@@ -388,6 +391,7 @@ internal sealed partial class SessionPanel : Window
         SessionDetail.MinHeight = reserveDeadlineDetail ? 32 : 0;
         HeaderText.Margin = _compact ? new Thickness(16, 11, 54, 11)
             : appearance ? new Thickness(22, 9, 108, 14)
+            : dense && shortFlyout ? new Thickness(22, 4, 112, 6)
             : dense ? new Thickness(22, 6, 112, 16)
             : reserveDeadlineDetail ? new Thickness(22, 7, 116, 15)
             : new Thickness(22, 14, 115, 20);
@@ -395,12 +399,12 @@ internal sealed partial class SessionPanel : Window
         PreferencesButton.IsVisible = Preferences is not null;
         FooterActions.ColumnDefinitions[2].Width = Preferences is null ? GridLength.Auto : GridLength.Star;
         Footer.IsVisible = !_compact && !appearance && _mode != StartMode.Profiles;
-        PanelBody.Spacing = _compact ? 3 : dense || _mode == StartMode.Process ? 5 : IsFlyout ? 8 : 12;
+        PanelBody.Spacing = _compact ? 3 : shortFlyout ? 4 : dense || _mode == StartMode.Process ? 5 : IsFlyout ? 8 : 12;
         // The lower edge remains clear when profiles or preferences scroll over the artwork.
         Surface.Margin = !Footer.IsVisible && !_compact ? new Thickness(0, 0, 0, 9) : default;
         PanelBody.Margin = _compact ? new Thickness(12, 10) :
-            new Thickness(20, dense ? 9 : 16, 20, Footer.IsVisible ? PanelBody.Spacing : 6);
-        Options.Spacing = _mode == StartMode.Process ? 0 : dense ? 2 : 5;
+            new Thickness(20, shortFlyout ? 5 : dense ? 9 : 16, 20, Footer.IsVisible ? PanelBody.Spacing : 6);
+        Options.Spacing = _mode == StartMode.Process ? 0 : shortFlyout ? 1 : dense ? 2 : 5;
         PersonalTitle.IsVisible = shared && !appearance && (_main.HasSession || !_compact && _main.CanStart);
         PersonalTitle.Text = PersonalTitle.IsVisible ? _main.PersonalTitle : null;
         UpdateSky();

@@ -75,6 +75,10 @@ public sealed class AppearancePersonalizationTests
     public Task CrossingCardsKeepsOnePreviewUntilTheNextSceneAndRestoresOnExit() => WithFlyout(async (main, panel) =>
     {
         main.AnimationsEnabled = true;
+        // Headless MouseMove pumps multiple render passes before returning.
+        // Control the fade clock independently of the cost of a 2x frame.
+        var clock = new TransitionClock();
+        panel.TransitionClock = clock;
         panel.SetRenderScaling(2);
         Dispatcher.UIThread.RunJobs();
         var saved = panel.RequestedThemeVariant;
@@ -82,26 +86,35 @@ public sealed class AppearancePersonalizationTests
         var forest = Tile(panel, "forest");
         var start = MoveTo(panel, winter);
         await WaitUntil(() => panel.RequestedThemeVariant == PanelTheme.NewYear);
-        await WaitUntil(() => !panel.OutgoingTheme.IsVisible);
+        await clock.FinishFade(panel);
         var edge = winter.TranslatePoint(new Point(-3, winter.Bounds.Height / 2), panel)!.Value;
         Assert.True(edge.X < start.X);
-        panel.MouseMove(edge);
-        Assert.Equal(PanelTheme.NewYear, panel.RequestedThemeVariant);
+        // Observe the actual input events, before a slow render can consume the dwell.
+        var paletteAtMove = new List<Avalonia.Styling.ThemeVariant?>();
+        void RecordMove(object? sender, PointerEventArgs args) => paletteAtMove.Add(panel.RequestedThemeVariant);
+        panel.AddHandler(InputElement.PointerMovedEvent, RecordMove, handledEventsToo: true);
         MoveTo(panel, forest);
-        Assert.Equal(PanelTheme.NewYear, panel.RequestedThemeVariant);
+        panel.RemoveHandler(InputElement.PointerMovedEvent, RecordMove);
+        Assert.Equal(PanelTheme.NewYear, Assert.Single(paletteAtMove));
         await WaitUntil(() => panel.RequestedThemeVariant == PanelTheme.Forest);
         Assert.Equal("dark", main.Theme);
-        await WaitUntil(() => !panel.OutgoingTheme.IsVisible);
+        await clock.FinishFade(panel);
         MoveTo(panel, Find<Button>(panel, "AppearanceDone"));
         Assert.Equal(saved, panel.RequestedThemeVariant);
         Assert.True(panel.OutgoingTheme.IsVisible);
-        await WaitUntil(() => panel.OutgoingTheme.Opacity is > 0 and < 1);
+        await clock.HalfFade(panel);
         main.SetReducedMotion(true);
         Assert.Null(panel.OutgoingTheme.Source);
         MoveTo(panel, winter);
         await WaitUntil(() => panel.RequestedThemeVariant == PanelTheme.NewYear);
         Assert.False(panel.OutgoingTheme.IsVisible);
+        // Test the gutter separately. Two Headless calls can be further apart
+        // than the real 300 ms grace period, especially at double scale.
+        paletteAtMove.Clear();
+        panel.AddHandler(InputElement.PointerMovedEvent, RecordMove, handledEventsToo: true);
         panel.MouseMove(edge);
+        panel.RemoveHandler(InputElement.PointerMovedEvent, RecordMove);
+        Assert.Equal(PanelTheme.NewYear, Assert.Single(paletteAtMove));
         await WaitUntil(() => panel.RequestedThemeVariant == saved);
         Assert.Equal("dark", main.Theme);
     });
@@ -111,16 +124,18 @@ public sealed class AppearancePersonalizationTests
     {
         main.AnimationsEnabled = true;
         var saved = panel.RequestedThemeVariant;
+        var clock = new TransitionClock();
+        panel.TransitionClock = clock;
         MoveTo(panel, Tile(panel, "newyear"));
         var overlay = panel.OutgoingTheme;
-        await WaitUntil(() => overlay.IsVisible && overlay.Opacity is > .05 and < .9);
+        await clock.HalfFade(panel);
         var original = overlay.Source;
         Assert.NotNull(original);
         MoveTo(panel, Find<Button>(panel, "AppearanceDone"));
         Assert.Equal(saved, panel.RequestedThemeVariant);
         Assert.NotNull(overlay.Source);
         Assert.NotSame(original, overlay.Source);
-        await WaitUntil(() => !overlay.IsVisible);
+        await clock.FinishFade(panel);
         Assert.Null(overlay.Source);
         Assert.DoesNotContain("changingPalette", panel.Classes);
         Assert.Equal("dark", main.Theme);
@@ -385,6 +400,34 @@ public sealed class AppearancePersonalizationTests
         while (!ready())
         {
             await Task.Delay(20, timeout.Token);
+        }
+    }
+
+    private sealed class TransitionClock : TimeProvider
+    {
+        private long _milliseconds;
+        private long? _lastFrame;
+        public override long TimestampFrequency => 1000;
+        public override long GetTimestamp()
+        {
+            _lastFrame = _milliseconds;
+            return _milliseconds;
+        }
+
+        public async Task HalfFade(SessionPanel panel)
+        {
+            _lastFrame = null;
+            await WaitUntil(() => panel.OutgoingTheme.IsVisible && _lastFrame == _milliseconds);
+            _milliseconds += 90;
+            await WaitUntil(() => panel.OutgoingTheme.IsVisible && _lastFrame == _milliseconds &&
+                                  panel.OutgoingTheme.Opacity is > .49 and < .51);
+        }
+
+        public async Task FinishFade(SessionPanel panel)
+        {
+            await HalfFade(panel);
+            _milliseconds += 90;
+            await WaitUntil(() => !panel.OutgoingTheme.IsVisible);
         }
     }
 

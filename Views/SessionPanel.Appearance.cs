@@ -23,6 +23,7 @@ internal sealed partial class SessionPanel
         new(ThemesPerPage + 1);
     private readonly DispatcherTimer _frames = new();
     private readonly Stopwatch _sceneTime = new();
+    internal TimeProvider TransitionClock { get; set; } = TimeProvider.System;
     private long? _firstFrame;
     private int _paletteDuration;
     private Control? _entering;
@@ -443,6 +444,10 @@ internal sealed partial class SessionPanel
 
     private void OnWindowChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
     {
+        if (e.Property == MaxHeightProperty && IsFlyout)
+        {
+            RefreshLayout();
+        }
         if (e.Property == WindowStateProperty && TrayAnimation != null)
         {
             TrayAnimation.FrameChanged -= ShowTrayFrame;
@@ -583,10 +588,10 @@ internal sealed partial class SessionPanel
         }
 
         // Expensive first layout must not consume the opening animation before the panel can draw.
-        _firstFrame ??= Stopwatch.GetTimestamp();
+        _firstFrame ??= TransitionClock.GetTimestamp();
         var duration = OutgoingTheme.IsVisible ? _paletteDuration :
             _entering == Header ? 140 : IsGalleryTransition ? 180 : 280;
-        var elapsed = Stopwatch.GetElapsedTime(_firstFrame.Value).TotalMilliseconds / duration;
+        var elapsed = TransitionClock.GetElapsedTime(_firstFrame.Value).TotalMilliseconds / duration;
         if (elapsed >= 1)
         {
             FinishTransition();
